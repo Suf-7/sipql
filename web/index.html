@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>SipQL: a SQL engine that reads almost nothing</title>
+    <meta name="description" content="Query 65 million rows of Delta Lake from a browser tab, with no server. A SQL engine written from scratch in Rust that shows which bytes it skipped." />
+    <meta property="og:title" content="SipQL: a SQL engine that reads almost nothing" />
+    <meta property="og:description" content="Query 65 million rows of Delta Lake from a browser tab, with no server." />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://suf-7.github.io/sipql/" />
+    <meta property="og:image" content="https://suf-7.github.io/sipql/og.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" href="./icon.svg" type="image/svg+xml" />
+    <script type="module" src="./src/main.ts"></script>
+  </head>
+  <body>
+    <header>
+      <a class="logo" href="./"><img src="./icon.svg" alt="" width="26" height="26" />SipQL</a>
+      <nav>
+        <a href="#how">How it works</a>
+        <a href="https://github.com/Suf-7/sipql">Source on GitHub</a>
+      </nav>
+    </header>
+
+    <main>
+      <section class="intro">
+        <h1>Query 65 million rows from this tab.<br />Download almost none of them.</h1>
+        <p>
+          SipQL is a SQL engine for Delta Lake and Parquet, written from scratch in Rust. There is no server: it runs in
+          your browser and fetches byte ranges from plain files. The map shows every byte of the table, and lights up the
+          ones your query needed.
+        </p>
+      </section>
+
+      <div class="bench">
+        <section class="ask" aria-label="Query">
+          <label class="pick">
+            <span>Example</span>
+            <select id="examples"></select>
+          </label>
+          <p id="note" class="note"></p>
+          <div class="editor">
+            <pre id="paint" aria-hidden="true"></pre>
+            <textarea id="sql" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="SQL query"></textarea>
+          </div>
+          <div class="actions">
+            <button id="run" class="primary" disabled>Loading engine</button>
+            <button id="share">Copy link</button>
+            <button id="own">Open your own Parquet file</button>
+          </div>
+          <div id="message" role="status" hidden></div>
+          <details class="rules">
+            <summary>Optimizer rules <span id="rules-state">all on</span></summary>
+            <p>Switch a rule off and run again. The answer stays the same. The bytes do not.</p>
+            <div id="rules"></div>
+          </details>
+          <details class="schema">
+            <summary>Tables and columns</summary>
+            <div id="tables"></div>
+          </details>
+        </section>
+
+        <section class="proof" aria-label="Bytes read">
+          <div class="figure">
+            <div><strong id="read">0 bytes</strong> <span id="of">read</span></div>
+            <p id="timing">Run a query to see what it touches.</p>
+          </div>
+          <div id="map"></div>
+          <div class="legend">
+            <span><i class="on"></i>read</span><span><i class="off"></i>not read</span>
+            <span class="area">Each block is a file, each stripe a column. The lit part of a block is the part of its bytes that was read.</span>
+          </div>
+          <table id="log" hidden>
+            <caption>Your runs</caption>
+            <tbody></tbody>
+          </table>
+        </section>
+      </div>
+
+      <section class="output" aria-label="Output">
+        <div class="tabs" role="tablist">
+          <button role="tab" id="tab-rows" aria-controls="rows" aria-selected="true">Result</button>
+          <button role="tab" id="tab-plan" aria-controls="plan" aria-selected="false">Plan and timing</button>
+          <span id="summary"></span>
+        </div>
+        <div role="tabpanel" id="rows" aria-labelledby="tab-rows" tabindex="0"></div>
+        <div role="tabpanel" id="plan" aria-labelledby="tab-plan" tabindex="0" hidden></div>
+      </section>
+
+      <section id="how" class="how">
+        <h2>Where the bytes go</h2>
+        <p>
+          A query engine is slow mostly because of what it reads. SipQL narrows the table down in five steps, and each step
+          costs less than the data it saves.
+        </p>
+        <ol>
+          <li><h3>The Delta log rules out files</h3><p>Every commit records the smallest and largest value of each column in each file. Files that cannot match are never opened.</p></li>
+          <li><h3>The footer rules out row groups</h3><p>Parquet stores the same statistics for each block of about a million rows. Conditions such as <code>year(ts) = 2025</code> are rewritten to ranges first, so they can be checked too.</p></li>
+          <li><h3>The page index rules out pages</h3><p>Now the unit is 20,000 rows. What is left is a list of row ranges that might match.</p></li>
+          <li><h3>Filters run before anything else loads</h3><p>Only the columns in the conditions are fetched for those ranges. A join sends the keys of its small side here as one more filter.</p></li>
+          <li><h3>The remaining columns come last</h3><p>For each of them, only pages that still contain a matching row are downloaded.</p></li>
+        </ol>
+        <p>
+          The answers are checked against DuckDB with thousands of random queries on every push, each one repeated with random
+          rules switched off. <a href="https://github.com/Suf-7/sipql#readme">The README covers the design, the measurements and the limits.</a>
+        </p>
+      </section>
+    </main>
+
+    <footer>
+      Trip data: <a href="https://www.nyc.gov/site/tlc/about/tlc-trip-record-data.page">NYC Taxi and Limousine Commission</a>.
+      Air quality: <a href="https://open-meteo.com/">Open-Meteo</a> and CAMS, from the
+      <a href="https://github.com/Suf-7/pakistan-air-quality-pipeline">Pakistan Air Quality Pipeline</a>.
+    </footer>
+
+    <dialog id="dialog">
+      <form method="dialog">
+        <h2>Open a Parquet file</h2>
+        <p>The file stays on your computer. Only this tab reads it.</p>
+        <label class="file">Choose a file<input type="file" id="file" accept=".parquet" /></label>
+        <label>Or a URL that allows cross-origin requests
+          <input type="url" id="url" placeholder="https://example.com/data.parquet" />
+        </label>
+        <p id="dialog-error" class="error" hidden></p>
+        <div class="actions"><button id="open-url" value="url" class="primary">Open URL</button><button value="close">Close</button></div>
+      </form>
+    </dialog>
+    <div id="tip" role="tooltip" hidden></div>
+  </body>
+</html>
