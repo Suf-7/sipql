@@ -16,7 +16,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import duckdb
-from deltalake import DeltaTable, WriterProperties, write_deltalake
+from deltalake import ColumnProperties, DeltaTable, WriterProperties, write_deltalake
 
 ROOT = Path(__file__).resolve().parent.parent
 RAW = ROOT / "data" / "raw"
@@ -40,7 +40,7 @@ def fetch(url, path):
     return path.as_posix()
 
 
-def props(rows_per_group, rows_per_page=20_000):
+def props(rows_per_group, rows_per_page=20_000, **columns):
     return WriterProperties(
         compression="ZSTD",
         compression_level=9,
@@ -49,6 +49,7 @@ def props(rows_per_group, rows_per_page=20_000):
         write_batch_size=1024,
         # The default of 1 MB makes high-cardinality columns fall back to plain values too late.
         dictionary_page_size_limit=512 * 1024,
+        column_properties=columns or None,
     )
 
 
@@ -90,7 +91,9 @@ def trips(db, out, first, last):
             month, table = ahead.result()
             following = next(todo, None)
             ahead = pool.submit(read_month, db.cursor(), following) if following else None
-            commit(out / "trips", table, props(1 << 20))
+            # Sorted timestamps: storing differences takes a quarter of the space.
+            delta = ColumnProperties(dictionary_enabled=False, encoding="DELTA_BINARY_PACKED")
+            commit(out / "trips", table, props(1 << 20, pickup_at=delta))
             print(month, f"{table.num_rows:,}", flush=True)
 
 
