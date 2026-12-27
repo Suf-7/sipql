@@ -203,15 +203,19 @@ pub struct Aggregate {
     encoder: KeyEncoder,
     table: KeyTable,
     states: Vec<State>,
+    /// For one small non-negative integer key: value to group id, without hashing.
+    direct: Vec<u32>,
     out: Option<(Batch, usize)>,
 }
+
+const DIRECT: usize = 1 << 12;
 
 impl Aggregate {
     pub fn new(input: Child, groups: Vec<BExpr>, aggs: Vec<AggCall>) -> Self {
         let encoder = KeyEncoder::new(groups.iter().map(|g| g.ty()).collect());
         let table = KeyTable::new(encoder.width());
         let states = aggs.iter().map(State::new).collect();
-        Aggregate { input, groups, aggs, encoder, table, states, out: None }
+        Aggregate { input, groups, aggs, encoder, table, states, direct: vec![], out: None }
     }
 
     fn consume(&mut self, b: &Batch) -> Result<()> {
@@ -219,6 +223,21 @@ impl Aggregate {
             vec![0; b.len]
         } else {
             let cols = self.groups.iter().map(|g| eval_col(g, b)).collect::<Result<Vec<_>>>()?;
+            if let [c] = &cols[..] {
+                if let (Data::I64(v), None) = (&c.data, &c.valid) {
+                    if v.iter().all(|x| (0..DIRECT as i64).contains(x)) {
+                        self.direct.resize(DIRECT, u32::MAX);
+                        let ids: Vec<u32> = v.iter().map(|&x| {
+                            let id = &mut self.direct[x as usize];
+                            if *id == u32::MAX {
+                                *id = self.table.insert(&[x as u64, 0]).0;
+                            }
+                            *id
+                        }).collect();
+                        return self.update(b, ids);
+                    }
+                }
+            }
             let words = self.encoder.encode(&cols, b.len, true);
             let w = self.encoder.width();
             // Sorted input repeats keys, so check the previous one first.
@@ -230,6 +249,10 @@ impl Aggregate {
                 last.1
             }).collect()
         };
+        self.update(b, ids)
+    }
+
+    fn update(&mut self, b: &Batch, ids: Vec<u32>) -> Result<()> {
         let n = if self.groups.is_empty() { 1 } else { self.table.len() };
         for (a, s) in self.aggs.iter().zip(&mut self.states) {
             s.resize(n);

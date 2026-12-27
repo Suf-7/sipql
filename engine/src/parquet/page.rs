@@ -136,7 +136,7 @@ impl ColumnReader<'_> {
                 let mut def = None;
                 if self.leaf.max_def > 0 {
                     let size = u32::from_le_bytes(data.get(..4).ok_or(SHORT)?.try_into().unwrap()) as usize;
-                    def = Some(enc::rle(data.get(4..4 + size).ok_or(SHORT)?, level_width, n)?);
+                    def = enc::validity(data.get(4..4 + size).ok_or(SHORT)?, level_width, n, self.leaf.max_def)?;
                     data = &data[4 + size..];
                 }
                 Ok((Some(self.data(data, encoding, n, def, dict)?), used))
@@ -152,7 +152,7 @@ impl ColumnReader<'_> {
                 let plain_len = raw_len.checked_sub(levels).ok_or(SHORT)?;
                 let data = if h.bool(7) == Some(false) { packed.to_vec() } else { inflate(packed, plain_len)? };
                 let def = if self.leaf.max_def > 0 {
-                    Some(enc::rle(&body[rep_len..levels], level_width, n)?)
+                    enc::validity(&body[rep_len..levels], level_width, n, self.leaf.max_def)?
                 } else {
                     None
                 };
@@ -162,8 +162,7 @@ impl ColumnReader<'_> {
         }
     }
 
-    fn data(&self, buf: &[u8], encoding: i64, n: usize, def: Option<Vec<u32>>, dict: &Option<Raw>) -> Result<Column> {
-        let valid: Option<Vec<bool>> = def.map(|d| d.iter().map(|&l| l == self.leaf.max_def).collect());
+    fn data(&self, buf: &[u8], encoding: i64, n: usize, valid: Option<Vec<bool>>, dict: &Option<Raw>) -> Result<Column> {
         let present = valid.as_ref().map_or(n, |v| v.iter().filter(|b| **b).count());
         let raw = self.decode(buf, encoding, present, dict)?;
 

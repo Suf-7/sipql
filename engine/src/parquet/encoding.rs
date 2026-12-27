@@ -12,14 +12,11 @@ pub fn decompress(codec: i64, src: &[u8], out_len: usize) -> Result<Vec<u8>> {
         1 => snap::raw::Decoder::new().decompress_vec(src).map_err(|e| format!("Snappy: {e}"))?,
         2 => gunzip(src, out_len)?,
         6 => {
-            use std::io::Read;
-            let mut out = Vec::with_capacity(out_len);
-            let mut src = src;
-            // A page can be written as several zstd frames back to back.
-            while !src.is_empty() {
-                let mut d = ruzstd::StreamingDecoder::new(&mut src).map_err(|e| format!("Zstandard: {e}"))?;
-                d.read_to_end(&mut out).map_err(|e| format!("Zstandard: {e}"))?;
-            }
+            let mut out = vec![0; out_len];
+            let n = ruzstd::decoding::FrameDecoder::new()
+                .decode_all(src, &mut out)
+                .map_err(|e| format!("Zstandard: {e}"))?;
+            out.truncate(n);
             out
         }
         7 => lz4_flex::block::decompress(src, out_len).map_err(|e| format!("LZ4: {e}"))?,
@@ -136,6 +133,18 @@ pub fn rle(buf: &[u8], width: usize, n: usize) -> Result<Vec<u32>> {
         }
     }
     Ok(out)
+}
+
+/// Definition levels as a validity mask. `None` when every value is present, which most pages
+/// state in a single run.
+pub fn validity(buf: &[u8], width: usize, n: usize, max: u32) -> Result<Option<Vec<bool>>> {
+    let mut pos = 0;
+    let head = uleb(buf, &mut pos)? as usize;
+    if head & 1 == 0 && head >> 1 >= n && width <= 8 && buf.get(pos) == Some(&(max as u8)) {
+        return Ok(None);
+    }
+    let valid: Vec<bool> = rle(buf, width, n)?.into_iter().map(|l| l == max).collect();
+    Ok(if valid.iter().all(|v| *v) { None } else { Some(valid) })
 }
 
 /// DELTA_BINARY_PACKED. Returns the values and how many bytes they took.
