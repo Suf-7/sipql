@@ -1,0 +1,8 @@
+/target
+/data
+/.venv
+node_modules
+/web/dist
+/web/public/lake
+/web/public/sipql.wasm
+__pycache__
