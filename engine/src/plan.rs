@@ -3,18 +3,47 @@
 use crate::parquet::meta::Stats;
 use crate::sql::ast::{BinOp, JoinKind};
 use crate::store::FileId;
-use crate::types::{DataType, Value};
+use crate::types::{format_date, DataType, Value, DAY_US};
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
-    Second, Minute, Hour, Day, Week, Month, Quarter, Year, DayOfWeek, IsoDayOfWeek, DayOfYear,
+    Second,
+    Minute,
+    Hour,
+    Day,
+    Week,
+    Month,
+    Quarter,
+    Year,
+    DayOfWeek,
+    IsoDayOfWeek,
+    DayOfYear,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Fun {
-    Abs, Round, Floor, Ceil, Sqrt, Ln, Exp, Power, Coalesce, Greatest, Least,
-    Lower, Upper, Length, Substr, Trim, Replace, StartsWith, Contains, DayName, MonthName,
+    Abs,
+    Round,
+    Floor,
+    Ceil,
+    Sqrt,
+    Ln,
+    Exp,
+    Power,
+    Coalesce,
+    Greatest,
+    Least,
+    Lower,
+    Upper,
+    Length,
+    Substr,
+    Trim,
+    Replace,
+    StartsWith,
+    Contains,
+    DayName,
+    MonthName,
     Extract(Part),
     Trunc(Part),
     /// Whole boundaries of this unit crossed between two dates.
@@ -53,9 +82,7 @@ impl BExpr {
             BExpr::Binary(_, a, b, _) => vec![a, b],
             BExpr::Not(e) | BExpr::Neg(e) | BExpr::IsNull(e, _) | BExpr::InList(e, ..) => vec![e],
             BExpr::Like(e, ..) | BExpr::Cast(e, _) => vec![e],
-            BExpr::Case(w, e, _) => {
-                w.iter().flat_map(|(a, b)| [a, b]).chain(e.iter().map(|e| e.as_ref())).collect()
-            }
+            BExpr::Case(w, e, _) => w.iter().flat_map(|(a, b)| [a, b]).chain(e.iter().map(|e| e.as_ref())).collect(),
             BExpr::Fun(_, a, _) => a.iter().collect(),
         }
     }
@@ -116,9 +143,7 @@ impl BExpr {
     }
     pub fn join_and(mut preds: Vec<BExpr>) -> Option<BExpr> {
         let first = if preds.is_empty() { return None } else { preds.remove(0) };
-        Some(preds.into_iter().fold(first, |a, b| {
-            BExpr::Binary(BinOp::And, Box::new(a), Box::new(b), DataType::Bool)
-        }))
+        Some(preds.into_iter().fold(first, |a, b| BExpr::Binary(BinOp::And, Box::new(a), Box::new(b), DataType::Bool)))
     }
     pub fn show(&self, names: &dyn Fn(usize) -> String) -> String {
         let sh = |e: &BExpr| e.show(names);
@@ -128,7 +153,9 @@ impl BExpr {
             BExpr::Lit(v, _) => v.to_string(),
             BExpr::Binary(op, a, b, _) => {
                 let wrap = |e: &BExpr| match e {
-                    BExpr::Binary(o, ..) if !(op.is_comparison() && !o.is_comparison()) && *op != BinOp::And => format!("({})", sh(e)),
+                    BExpr::Binary(o, ..) if !(op.is_comparison() && !o.is_comparison()) && *op != BinOp::And => {
+                        format!("({})", sh(e))
+                    }
                     BExpr::Binary(BinOp::Or, ..) => format!("({})", sh(e)),
                     e => sh(e),
                 };
@@ -165,7 +192,12 @@ impl BExpr {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum AggFn {
-    Count, Sum, Avg, Min, Max, Stddev,
+    Count,
+    Sum,
+    Avg,
+    Min,
+    Max,
+    Stddev,
     /// Continuous quantile. The median is 0.5.
     Quantile(f64),
 }
@@ -182,7 +214,9 @@ pub struct AggCall {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum WinFn {
-    RowNumber, Rank, DenseRank,
+    RowNumber,
+    Rank,
+    DenseRank,
     Lag(i64),
     Agg(AggFn),
 }
@@ -222,6 +256,20 @@ pub struct DataFile {
     pub stats: Vec<Stats>,
 }
 
+impl DataFile {
+    /// The first date in the file, which is how people tell the files of a table apart.
+    pub fn label(&self) -> String {
+        self.stats
+            .iter()
+            .find_map(|s| match s.min {
+                Some(Value::Date(d)) => Some(format_date(d)),
+                Some(Value::Timestamp(t)) => Some(format_date(t.div_euclid(DAY_US))),
+                _ => None,
+            })
+            .unwrap_or_default()
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct TableDef {
     pub name: String,
@@ -252,10 +300,26 @@ pub struct ScanNode {
 pub enum Plan {
     Scan(ScanNode),
     /// Constant rows, for `SELECT 1` and answers taken from metadata.
-    Values { schema: Schema, rows: Vec<Vec<Value>>, note: String },
-    Filter { input: Box<Plan>, pred: BExpr },
-    Project { input: Box<Plan>, exprs: Vec<BExpr>, schema: Schema },
-    Aggregate { input: Box<Plan>, groups: Vec<BExpr>, aggs: Vec<AggCall>, schema: Schema },
+    Values {
+        schema: Schema,
+        rows: Vec<Vec<Value>>,
+        note: String,
+    },
+    Filter {
+        input: Box<Plan>,
+        pred: BExpr,
+    },
+    Project {
+        input: Box<Plan>,
+        exprs: Vec<BExpr>,
+        schema: Schema,
+    },
+    Aggregate {
+        input: Box<Plan>,
+        groups: Vec<BExpr>,
+        aggs: Vec<AggCall>,
+        schema: Schema,
+    },
     Join {
         left: Box<Plan>,
         right: Box<Plan>,
@@ -265,19 +329,37 @@ pub enum Plan {
         /// Slot to publish build-side keys to, and which key.
         runtime: Vec<(usize, usize)>,
     },
-    Window { input: Box<Plan>, calls: Vec<WinCall>, schema: Schema },
-    Sort { input: Box<Plan>, keys: Vec<SortKey>, limit: Option<u64> },
-    Limit { input: Box<Plan>, limit: Option<u64>, offset: u64 },
-    Union { inputs: Vec<Plan> },
+    Window {
+        input: Box<Plan>,
+        calls: Vec<WinCall>,
+        schema: Schema,
+    },
+    Sort {
+        input: Box<Plan>,
+        keys: Vec<SortKey>,
+        limit: Option<u64>,
+    },
+    Limit {
+        input: Box<Plan>,
+        limit: Option<u64>,
+        offset: u64,
+    },
+    Union {
+        inputs: Vec<Plan>,
+    },
 }
 
 impl Plan {
     pub fn schema(&self) -> Schema {
         match self {
-            Plan::Scan(s) => s.emit.iter().map(|&i| {
-                let (name, ty) = &s.table.fields[s.cols[i]];
-                Field { table: Some(s.alias.clone()), name: name.clone(), ty: *ty }
-            }).collect(),
+            Plan::Scan(s) => s
+                .emit
+                .iter()
+                .map(|&i| {
+                    let (name, ty) = &s.table.fields[s.cols[i]];
+                    Field { table: Some(s.alias.clone()), name: name.clone(), ty: *ty }
+                })
+                .collect(),
             Plan::Values { schema, .. } | Plan::Project { schema, .. } => schema.clone(),
             Plan::Aggregate { schema, .. } | Plan::Window { schema, .. } => schema.clone(),
             Plan::Filter { input, .. } | Plan::Sort { input, .. } | Plan::Limit { input, .. } => input.schema(),
@@ -325,9 +407,15 @@ impl Plan {
                 if let Some(v) = s.table.version {
                     d += &format!(" v{v}");
                 }
-                d += &format!(" · columns: {}", if s.cols.is_empty() { "none".into() } else { list((0..s.cols.len()).map(n).collect()) });
+                d += &format!(
+                    " · columns: {}",
+                    if s.cols.is_empty() { "none".into() } else { list((0..s.cols.len()).map(n).collect()) }
+                );
                 if !s.filters.is_empty() {
-                    d += &format!(" · filter: {}", s.filters.iter().map(|f| f.show(&n)).collect::<Vec<_>>().join(" AND "));
+                    d += &format!(
+                        " · filter: {}",
+                        s.filters.iter().map(|f| f.show(&n)).collect::<Vec<_>>().join(" AND ")
+                    );
                 }
                 if !s.runtime.is_empty() {
                     d += &format!(" · join filter on {}", list(s.runtime.iter().map(|r| n(r.0)).collect()));
@@ -346,15 +434,19 @@ impl Plan {
             }
             Plan::Aggregate { input, groups, aggs, .. } => {
                 let n = names(input.schema());
-                let mut d = list(aggs.iter().map(|a| {
-                    let name = match a.f {
-                        AggFn::Quantile(q) => format!("quantile[{q}]"),
-                        f => format!("{f:?}").to_lowercase(),
-                    };
-                    let arg = a.arg.as_ref().map_or("*".into(), |e| e.show(&n));
-                    let filter = a.filter.as_ref().map_or(String::new(), |e| format!(" where {}", e.show(&n)));
-                    format!("{name}({}{arg}{filter})", if a.distinct { "distinct " } else { "" })
-                }).collect());
+                let mut d = list(
+                    aggs.iter()
+                        .map(|a| {
+                            let name = match a.f {
+                                AggFn::Quantile(q) => format!("quantile[{q}]"),
+                                f => format!("{f:?}").to_lowercase(),
+                            };
+                            let arg = a.arg.as_ref().map_or("*".into(), |e| e.show(&n));
+                            let filter = a.filter.as_ref().map_or(String::new(), |e| format!(" where {}", e.show(&n)));
+                            format!("{name}({}{arg}{filter})", if a.distinct { "distinct " } else { "" })
+                        })
+                        .collect(),
+                );
                 if !groups.is_empty() {
                     let by = list(groups.iter().map(|g| g.show(&n)).collect());
                     d = if d.is_empty() { format!("distinct {by}") } else { format!("{d} · by {by}") };
@@ -373,17 +465,25 @@ impl Plan {
             }
             Plan::Window { input, calls, .. } => {
                 let n = names(input.schema());
-                ("Window", list(calls.iter().map(|c| {
-                    let f = match c.f {
-                        WinFn::Agg(a) => format!("{a:?}").to_lowercase(),
-                        WinFn::Lag(o) if o < 0 => "lead".into(),
-                        WinFn::Lag(_) => "lag".into(),
-                        f => format!("{f:?}").to_lowercase(),
-                    };
-                    let by = list(c.partition.iter().map(|e| e.show(&n)).collect());
-                    let arg = c.arg.as_ref().map_or(String::new(), |e| e.show(&n));
-                    format!("{f}({arg}) over (partition by {by} order by {})", keys(&c.order, &n))
-                }).collect()))
+                (
+                    "Window",
+                    list(
+                        calls
+                            .iter()
+                            .map(|c| {
+                                let f = match c.f {
+                                    WinFn::Agg(a) => format!("{a:?}").to_lowercase(),
+                                    WinFn::Lag(o) if o < 0 => "lead".into(),
+                                    WinFn::Lag(_) => "lag".into(),
+                                    f => format!("{f:?}").to_lowercase(),
+                                };
+                                let by = list(c.partition.iter().map(|e| e.show(&n)).collect());
+                                let arg = c.arg.as_ref().map_or(String::new(), |e| e.show(&n));
+                                format!("{f}({arg}) over (partition by {by} order by {})", keys(&c.order, &n))
+                            })
+                            .collect(),
+                    ),
+                )
             }
             Plan::Sort { input, keys: k, limit } => {
                 let d = keys(k, &names(input.schema()));

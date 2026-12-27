@@ -116,7 +116,13 @@ impl ColumnReader<'_> {
         let body = buf.get(r.pos..used).ok_or(SHORT)?;
         let codec = self.chunk.codec;
         let inflate = |src: &[u8], n: usize| -> Result<Vec<u8>> {
-            if codec == 0 { Ok(src.to_vec()) } else if n == 0 { Ok(vec![]) } else { enc::decompress(codec, src, n) }
+            if codec == 0 {
+                Ok(src.to_vec())
+            } else if n == 0 {
+                Ok(vec![])
+            } else {
+                enc::decompress(codec, src, n)
+            }
         };
         let level_width = (32 - self.leaf.max_def.leading_zeros()) as usize;
 
@@ -162,7 +168,14 @@ impl ColumnReader<'_> {
         }
     }
 
-    fn data(&self, buf: &[u8], encoding: i64, n: usize, valid: Option<Vec<bool>>, dict: &Option<Raw>) -> Result<Column> {
+    fn data(
+        &self,
+        buf: &[u8],
+        encoding: i64,
+        n: usize,
+        valid: Option<Vec<bool>>,
+        dict: &Option<Raw>,
+    ) -> Result<Column> {
         let present = valid.as_ref().map_or(n, |v| v.iter().filter(|b| **b).count());
         let raw = self.decode(buf, encoding, present, dict)?;
 
@@ -282,9 +295,9 @@ impl ColumnReader<'_> {
                 let b = buf.get(..n.div_ceil(8)).ok_or(SHORT)?;
                 Ok(Raw::Bool((0..n).map(|i| b[i / 8] >> (i % 8) & 1 == 1).collect()))
             }
-            Physical::Int32 => self.ints(
-                need(4)?.chunks_exact(4).map(|c| i32::from_le_bytes(c.try_into().unwrap()) as i64).collect(),
-            ),
+            Physical::Int32 => {
+                self.ints(need(4)?.chunks_exact(4).map(|c| i32::from_le_bytes(c.try_into().unwrap()) as i64).collect())
+            }
             Physical::Int64 => {
                 self.ints(need(8)?.chunks_exact(8).map(|c| i64::from_le_bytes(c.try_into().unwrap())).collect())
             }
@@ -328,4 +341,3 @@ fn big_endian(b: &[u8]) -> f64 {
     }
     v as f64
 }
-

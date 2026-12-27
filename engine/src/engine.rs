@@ -86,10 +86,18 @@ impl Engine {
     }
 
     pub fn tables(&self) -> Vec<(String, Option<u64>)> {
-        self.tables.iter().map(|(n, s)| (n.clone(), match s {
-            Source::Delta { log, .. } => Some(log.latest()),
-            _ => None,
-        })).collect()
+        self.tables
+            .iter()
+            .map(|(n, s)| {
+                (
+                    n.clone(),
+                    match s {
+                        Source::Delta { log, .. } => Some(log.latest()),
+                        _ => None,
+                    },
+                )
+            })
+            .collect()
     }
 
     pub fn table(&mut self, name: &str, version: Option<u64>) -> Result<TableDef> {
@@ -97,17 +105,24 @@ impl Engine {
             let near = self.tables.iter().map(|t| (bind::distance(&t.0, name), &t.0)).min();
             return Err(match near {
                 Some((d, n)) if d <= 3 => format!("There is no table {name}. Did you mean {n}?"),
-                _ => format!("There is no table {name}. Available: {}", self.tables.iter().map(|t| t.0.as_str()).collect::<Vec<_>>().join(", ")),
+                _ => format!(
+                    "There is no table {name}. Available: {}",
+                    self.tables.iter().map(|t| t.0.as_str()).collect::<Vec<_>>().join(", ")
+                ),
             });
         };
         match source {
             Source::Delta { log, base } => {
                 let snap = log.snapshot(version)?;
-                let files = snap.files.into_iter().map(|mut f| {
-                    let stats = snap.fields.iter().map(|(n, _)| f.stats.remove(n).unwrap_or_default()).collect();
-                    let path = if base.is_empty() { f.path } else { format!("{base}/{}", f.path) };
-                    DataFile { file: self.store.add_file(&path, f.size), path, size: f.size, rows: f.rows, stats }
-                }).collect();
+                let files = snap
+                    .files
+                    .into_iter()
+                    .map(|mut f| {
+                        let stats = snap.fields.iter().map(|(n, _)| f.stats.remove(n).unwrap_or_default()).collect();
+                        let path = if base.is_empty() { f.path } else { format!("{base}/{}", f.path) };
+                        DataFile { file: self.store.add_file(&path, f.size), path, size: f.size, rows: f.rows, stats }
+                    })
+                    .collect();
                 Ok(TableDef { name: name.clone(), version: Some(snap.version), fields: snap.fields, files })
             }
             Source::Parquet { file, path, size } => {
@@ -120,7 +135,13 @@ impl Engine {
                     name: name.clone(),
                     version: None,
                     fields: meta.leaves.iter().map(|l| (l.name.clone(), l.ty)).collect(),
-                    files: vec![DataFile { file: *file, path: path.clone(), size: *size, rows: Some(rows), stats: merged_stats(meta) }],
+                    files: vec![DataFile {
+                        file: *file,
+                        path: path.clone(),
+                        size: *size,
+                        rows: Some(rows),
+                        stats: merged_stats(meta),
+                    }],
                 })
             }
         }
@@ -137,7 +158,10 @@ impl Engine {
         let mut count = 0;
         let root = build(&plan, &mut count);
         Ok(Query {
-            plan, schema, root, options,
+            plan,
+            schema,
+            root,
+            options,
             explain: stmt.explain,
             filters: HashMap::new(),
             stats: vec![NodeStats::default(); count],
@@ -167,26 +191,29 @@ impl Engine {
 
 /// File-level statistics for a file without a Delta log, from its row groups.
 fn merged_stats(meta: &FileMeta) -> Vec<Stats> {
-    (0..meta.leaves.len()).map(|i| {
-        let parts: Vec<&Stats> = meta.row_groups.iter().filter(|g| g.rows > 0).map(|g| &g.chunks[i].stats).collect();
-        let bound = |pick: fn(&Stats) -> &Option<Value>, want: Ordering| -> Option<Value> {
-            let mut best: Option<Value> = None;
-            for s in &parts {
-                if s.nulls == Some(s.rows) {
-                    continue;
+    (0..meta.leaves.len())
+        .map(|i| {
+            let parts: Vec<&Stats> =
+                meta.row_groups.iter().filter(|g| g.rows > 0).map(|g| &g.chunks[i].stats).collect();
+            let bound = |pick: fn(&Stats) -> &Option<Value>, want: Ordering| -> Option<Value> {
+                let mut best: Option<Value> = None;
+                for s in &parts {
+                    if s.nulls == Some(s.rows) {
+                        continue;
+                    }
+                    let v = pick(s).clone()?;
+                    if best.as_ref().is_none_or(|b| v.compare(b) == Some(want)) {
+                        best = Some(v);
+                    }
                 }
-                let v = pick(s).clone()?;
-                if best.as_ref().map_or(true, |b| v.compare(b) == Some(want)) {
-                    best = Some(v);
-                }
+                best
+            };
+            Stats {
+                min: bound(|s| &s.min, Ordering::Less),
+                max: bound(|s| &s.max, Ordering::Greater),
+                nulls: parts.iter().map(|s| s.nulls).sum(),
+                rows: parts.iter().map(|s| s.rows).sum(),
             }
-            best
-        };
-        Stats {
-            min: bound(|s| &s.min, Ordering::Less),
-            max: bound(|s| &s.max, Ordering::Greater),
-            nulls: parts.iter().map(|s| s.nulls).sum(),
-            rows: parts.iter().map(|s| s.rows).sum(),
-        }
-    }).collect()
+        })
+        .collect()
 }

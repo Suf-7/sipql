@@ -42,7 +42,9 @@ impl Host {
                 }
                 let f = self.open.get_mut(path).unwrap();
                 let mut buf = vec![0; len as usize];
-                f.seek(SeekFrom::Start(offset)).and_then(|_| f.read_exact(&mut buf)).map_err(|e| format!("{path}: {e}"))?;
+                f.seek(SeekFrom::Start(offset))
+                    .and_then(|_| f.read_exact(&mut buf))
+                    .map_err(|e| format!("{path}: {e}"))?;
                 self.fetched += len;
                 self.requests += 1;
                 self.session.engine.store.supply(q["file"].as_u64().unwrap_or(0) as usize, offset, buf);
@@ -111,17 +113,21 @@ fn show(r: &Json) {
         v => v.to_string(),
     };
     let head: Vec<String> = r["columns"].as_array().unwrap().iter().map(|c| cell(&c["name"])).collect();
-    let rows: Vec<Vec<String>> = r["rows"].as_array().unwrap().iter()
-        .map(|r| r.as_array().unwrap().iter().map(cell).collect()).collect();
+    let rows: Vec<Vec<String>> =
+        r["rows"].as_array().unwrap().iter().map(|r| r.as_array().unwrap().iter().map(cell).collect()).collect();
     let width: Vec<usize> = (0..head.len())
-        .map(|i| rows.iter().map(|r| r[i].chars().count()).max().unwrap_or(0).max(head[i].chars().count())).collect();
+        .map(|i| rows.iter().map(|r| r[i].chars().count()).max().unwrap_or(0).max(head[i].chars().count()))
+        .collect();
     let line = |r: &[String]| r.iter().zip(&width).map(|(c, w)| format!("{c:<w$}")).collect::<Vec<_>>().join("  ");
     println!("{}", line(&head).trim_end());
     println!("{}", width.iter().map(|w| "-".repeat(*w)).collect::<Vec<_>>().join("  "));
     rows.iter().for_each(|r| println!("{}", line(r).trim_end()));
     println!(
         "\n{} rows in {:.0} ms, {:.2} MB read in {} requests",
-        r["total_rows"], r["ms"].as_f64().unwrap_or(0.0), r["bytes_read"].as_f64().unwrap_or(0.0) / 1e6, r["request_count"]
+        r["total_rows"],
+        r["ms"].as_f64().unwrap_or(0.0),
+        r["bytes_read"].as_f64().unwrap_or(0.0) / 1e6,
+        r["request_count"]
     );
 }
 

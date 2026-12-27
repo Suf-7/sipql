@@ -21,7 +21,12 @@ pub fn decompress(codec: i64, src: &[u8], out_len: usize) -> Result<Vec<u8>> {
         }
         7 => lz4_flex::block::decompress(src, out_len).map_err(|e| format!("LZ4: {e}"))?,
         c => {
-            let name = match c { 3 => "LZO", 4 => "Brotli", 5 => "legacy LZ4", _ => "unknown" };
+            let name = match c {
+                3 => "LZO",
+                4 => "Brotli",
+                5 => "legacy LZ4",
+                _ => "unknown",
+            };
             return Err(format!("{name} compression is not supported"));
         }
     };
@@ -154,7 +159,7 @@ pub fn delta_binary(buf: &[u8]) -> Result<(Vec<i64>, usize)> {
     let minis = uleb(buf, &mut pos)? as usize;
     let total = uleb(buf, &mut pos)? as usize;
     let mut last = zigzag(uleb(buf, &mut pos)?);
-    if minis == 0 || block % minis != 0 || block > 1 << 20 || total > 1 << 30 {
+    if minis == 0 || !block.is_multiple_of(minis) || block > 1 << 20 || total > 1 << 30 {
         return Err("Parquet delta page has an invalid header".into());
     }
     let per_mini = block / minis;

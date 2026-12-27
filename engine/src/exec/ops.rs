@@ -14,10 +14,14 @@ pub struct Values(Option<Batch>);
 
 impl Values {
     pub fn new(schema: &Schema, rows: &[Vec<Value>]) -> Values {
-        let cols = schema.iter().enumerate().map(|(i, f)| {
-            let vals: Vec<Value> = rows.iter().map(|r| r[i].clone()).collect();
-            Arc::new(Column::from_values(&vals, f.ty))
-        }).collect();
+        let cols = schema
+            .iter()
+            .enumerate()
+            .map(|(i, f)| {
+                let vals: Vec<Value> = rows.iter().map(|r| r[i].clone()).collect();
+                Arc::new(Column::from_values(&vals, f.ty))
+            })
+            .collect();
         Values(Some(Batch { cols, len: rows.len() }))
     }
 }
@@ -138,10 +142,31 @@ pub struct Join {
 const NONE: u32 = u32::MAX;
 
 impl Join {
-    pub fn new(left: Child, right: Child, kind: JoinKind, on: Vec<(BExpr, BExpr)>, runtime: Vec<(usize, usize)>, right_types: Vec<DataType>) -> Join {
+    pub fn new(
+        left: Child,
+        right: Child,
+        kind: JoinKind,
+        on: Vec<(BExpr, BExpr)>,
+        runtime: Vec<(usize, usize)>,
+        right_types: Vec<DataType>,
+    ) -> Join {
         let encoder = KeyEncoder::new(on.iter().map(|(_, b)| b.ty()).collect());
         let table = KeyTable::new(encoder.width());
-        Join { left, right, kind, on, runtime, right_types, encoder, table, building: vec![], build: None, head: vec![], chain: vec![], probe: None }
+        Join {
+            left,
+            right,
+            kind,
+            on,
+            runtime,
+            right_types,
+            encoder,
+            table,
+            building: vec![],
+            build: None,
+            head: vec![],
+            chain: vec![],
+            probe: None,
+        }
     }
 
     fn finish_build(&mut self, cx: &mut Cx) -> Result<()> {
@@ -203,10 +228,15 @@ impl Op for Join {
                         let cols = self.on.iter().map(|(e, _)| eval_col(e, &b)).collect::<Result<Vec<_>>>()?;
                         let w = self.encoder.width();
                         let words = self.encoder.encode(&cols, b.len, false);
-                        let first: Vec<u32> = words.chunks_exact(w).map(|k| {
-                            if k[w - 1] != 0 { return NONE }
-                            self.table.find(k).map_or(NONE, |id| self.head[id as usize])
-                        }).collect();
+                        let first: Vec<u32> = words
+                            .chunks_exact(w)
+                            .map(|k| {
+                                if k[w - 1] != 0 {
+                                    return NONE;
+                                }
+                                self.table.find(k).map_or(NONE, |id| self.head[id as usize])
+                            })
+                            .collect();
                         let start = first.first().copied().unwrap_or(NONE);
                         self.probe = Some((b, first, 0, start));
                     }
@@ -234,10 +264,15 @@ impl Op for Join {
                 }
             }
             let out = (!l.is_empty()).then(|| {
-                let mut cols = b.take(&l).cols;
-                cols.extend(build.cols.iter().map(|c| {
-                    Arc::new(if self.kind == JoinKind::Left { c.take_or_null(&r) } else { c.take(&r) })
-                }));
+                // Looking up a dimension usually matches each row once. Then nothing moves.
+                let same = l.len() == b.len && l.iter().enumerate().all(|(i, &r)| i as u32 == r);
+                let mut cols = if same { b.cols.clone() } else { b.take(&l).cols };
+                cols.extend(
+                    build
+                        .cols
+                        .iter()
+                        .map(|c| Arc::new(if self.kind == JoinKind::Left { c.take_or_null(&r) } else { c.take(&r) })),
+                );
                 Batch { cols, len: l.len() }
             });
             if *row >= b.len {
@@ -263,10 +298,20 @@ impl SortCols {
             let o = match (c.is_valid(a), c.is_valid(b)) {
                 (true, true) => {
                     let o = c.cmp_rows(a, b);
-                    if *desc { o.reverse() } else { o }
+                    if *desc {
+                        o.reverse()
+                    } else {
+                        o
+                    }
                 }
                 (false, false) => Ordering::Equal,
-                (a_valid, _) => if a_valid != *nulls_first { Ordering::Less } else { Ordering::Greater },
+                (a_valid, _) => {
+                    if a_valid != *nulls_first {
+                        Ordering::Less
+                    } else {
+                        Ordering::Greater
+                    }
+                }
             };
             if o != Ordering::Equal {
                 return o;
@@ -502,7 +547,8 @@ impl Op for Window {
                 Poll::Batch(b) => self.held.push(b),
                 Poll::Done => {
                     let mut b = Batch::concat(&self.types, &std::mem::take(&mut self.held));
-                    let extra = self.calls.iter().map(|c| window_column(c, &b).map(Arc::new)).collect::<Result<Vec<_>>>()?;
+                    let extra =
+                        self.calls.iter().map(|c| window_column(c, &b).map(Arc::new)).collect::<Result<Vec<_>>>()?;
                     b.cols.extend(extra);
                     self.out = Some((b, 0));
                 }

@@ -162,16 +162,13 @@ pub fn eval(e: &BExpr, b: &Batch) -> Result<Datum> {
                     v.iter().map(|x| set.contains(x)).collect()
                 }
                 Data::Bool(v) => v.iter().map(|x| list.contains(&Value::Bool(*x))).collect(),
-                Data::Str { codes, dict } => by_dict(codes, dict, |s| {
-                    list.iter().any(|v| matches!(v, Value::Str(t) if t.as_ref() == s))
-                }),
+                Data::Str { codes, dict } => {
+                    by_dict(codes, dict, |s| list.iter().any(|v| matches!(v, Value::Str(t) if t.as_ref() == s)))
+                }
             };
             // `x IN (1, NULL)` is true or NULL, never false.
-            let valid = if has_null {
-                Some((0..n).map(|i| hit[i] && x.is_valid(i)).collect())
-            } else {
-                x.valid.clone()
-            };
+            let valid =
+                if has_null { Some((0..n).map(|i| hit[i] && x.is_valid(i)).collect()) } else { x.valid.clone() };
             Ok(col(DataType::Bool, Data::Bool(hit.into_iter().map(|h| h != *not).collect()), valid))
         }
         BExpr::Like(x, pattern, not) => {
@@ -220,10 +217,12 @@ fn e_ty(e: &BExpr) -> DataType {
 fn pick(choice: &[u32], vals: &[ColRef], ty: DataType, n: usize) -> Column {
     let parts: Vec<&Column> = vals.iter().map(|c| c.as_ref()).collect();
     let all = Column::concat(ty, &parts);
-    let idx: Vec<u32> = (0..n).map(|i| match choice[i] {
-        u32::MAX => u32::MAX,
-        k => k * n as u32 + i as u32,
-    }).collect();
+    let idx: Vec<u32> = (0..n)
+        .map(|i| match choice[i] {
+            u32::MAX => u32::MAX,
+            k => k * n as u32 + i as u32,
+        })
+        .collect();
     all.take_or_null(&idx)
 }
 
@@ -237,10 +236,13 @@ pub fn int_set(v: &[i64], set: &[i64]) -> Vec<bool> {
             if span < 1 << 16 {
                 let mut table = vec![false; span as usize + 1];
                 set.iter().for_each(|s| table[(s - first) as usize] = true);
-                return v.iter().map(|x| {
-                    let d = x.wrapping_sub(*first) as u64;
-                    d <= span && table[d as usize]
-                }).collect();
+                return v
+                    .iter()
+                    .map(|x| {
+                        let d = x.wrapping_sub(*first) as u64;
+                        d <= span && table[d as usize]
+                    })
+                    .collect();
             }
             v.iter().map(|x| set.binary_search(x).is_ok()).collect()
         }
@@ -370,7 +372,8 @@ fn binary(op: BinOp, x: Datum, y: Datum, arg: DataType, out: DataType, n: usize)
                 }
                 _ => {
                     let (a, b) = (x.clone().into_col(arg, n), y.clone().into_col(arg, n));
-                    let (Data::Str { codes: ca, dict: da }, Data::Str { codes: cb, dict: db }) = (&a.data, &b.data) else {
+                    let (Data::Str { codes: ca, dict: da }, Data::Str { codes: cb, dict: db }) = (&a.data, &b.data)
+                    else {
                         return Err("Internal error: not text".into());
                     };
                     ca.iter().zip(cb).map(|(&i, &j)| holds(da[i as usize].cmp(&db[j as usize]))).collect()
@@ -378,7 +381,9 @@ fn binary(op: BinOp, x: Datum, y: Datum, arg: DataType, out: DataType, n: usize)
             },
             DataType::Bool => {
                 let (a, b) = (x.clone().into_col(arg, n), y.clone().into_col(arg, n));
-                let (Data::Bool(a), Data::Bool(b)) = (&a.data, &b.data) else { return Err("Internal error: not a condition".into()) };
+                let (Data::Bool(a), Data::Bool(b)) = (&a.data, &b.data) else {
+                    return Err("Internal error: not a condition".into());
+                };
                 a.iter().zip(b).map(|(a, b)| holds(a.cmp(b))).collect()
             }
             _ => cmp!(ints(&x), ints(&y)),
@@ -427,10 +432,12 @@ fn binary(op: BinOp, x: Datum, y: Datum, arg: DataType, out: DataType, n: usize)
         return Ok(col(out, Data::F64(v), valid));
     }
     let overflow = std::cell::Cell::new(false);
-    let checked = |r: Option<i64>| r.unwrap_or_else(|| {
-        overflow.set(true);
-        0
-    });
+    let checked = |r: Option<i64>| {
+        r.unwrap_or_else(|| {
+            overflow.set(true);
+            0
+        })
+    };
     let (a, b) = (ints(&x), ints(&y));
     let v = match op {
         Add => zip(a, b, n, |a, b| checked(a.checked_add(b))),
@@ -455,11 +462,13 @@ pub fn cast(d: Datum, from: DataType, to: DataType, n: usize) -> Result<Datum> {
     let c = d.into_col(from, n);
     let valid = c.valid.clone();
     if to == Str {
-        let dict: Vec<Arc<str>> = (0..c.len()).map(|i| match c.get(i) {
-            Value::Null => "".into(),
-            Value::Float(v) if v.fract() == 0.0 && v.abs() < 1e15 => format!("{v:.1}").into(),
-            v => v.to_string().into(),
-        }).collect();
+        let dict: Vec<Arc<str>> = (0..c.len())
+            .map(|i| match c.get(i) {
+                Value::Null => "".into(),
+                Value::Float(v) if v.fract() == 0.0 && v.abs() < 1e15 => format!("{v:.1}").into(),
+                v => v.to_string().into(),
+            })
+            .collect();
         return Ok(col(Str, Data::Str { codes: (0..dict.len() as u32).collect(), dict: Arc::new(dict) }, valid));
     }
     let data = match (&c.data, to) {
@@ -614,7 +623,17 @@ fn round_scaled(v: f64, p: f64) -> f64 {
 
 const DAYS: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const MONTHS: [&str; 12] = [
-    "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November",
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
     "December",
 ];
 
@@ -633,11 +652,15 @@ fn function(f: Fun, args: Vec<Datum>, ty: DataType, n: usize) -> Result<Datum> {
         }
         Fun::Greatest | Fun::Least => {
             let want = if f == Fun::Greatest { Ordering::Greater } else { Ordering::Less };
-            let vals: Vec<Value> = (0..n).map(|i| {
-                args.iter().map(|a| a.get(i)).filter(|v| !v.is_null()).reduce(|a, b| {
-                    if b.compare(&a) == Some(want) { b } else { a }
-                }).unwrap_or(Value::Null)
-            }).collect();
+            let vals: Vec<Value> = (0..n)
+                .map(|i| {
+                    args.iter()
+                        .map(|a| a.get(i))
+                        .filter(|v| !v.is_null())
+                        .reduce(|a, b| if b.compare(&a) == Some(want) { b } else { a })
+                        .unwrap_or(Value::Null)
+                })
+                .collect();
             return Ok(Datum::Col(Arc::new(Column::from_values(&vals, ty))));
         }
         _ => {}
@@ -651,12 +674,13 @@ fn function(f: Fun, args: Vec<Datum>, ty: DataType, n: usize) -> Result<Datum> {
         (v, w) => v.or_else(|| w.cloned()),
     });
     let one = || Arg::Const(());
-    let float = |g: &dyn Fn(f64) -> f64| Ok(col(Float, Data::F64(zip(floats(x), one(), n, |v, _| g(v))), valid.clone()));
+    let float =
+        |g: &dyn Fn(f64) -> f64| Ok(col(Float, Data::F64(zip(floats(x), one(), n, |v, _| g(v))), valid.clone()));
     // Results outside the real numbers become NULL.
     let partial = |ok: &dyn Fn(f64) -> bool, g: &dyn Fn(f64) -> f64| {
         let keep = zip(floats(x), one(), n, |v, _| ok(v));
         let vals = zip(floats(x), one(), n, |v, _| if ok(v) { g(v) } else { 0.0 });
-        let valid = Some((0..n).map(|i| keep[i] && valid.as_ref().map_or(true, |v| v[i])).collect());
+        let valid = Some((0..n).map(|i| keep[i] && valid.as_ref().is_none_or(|v| v[i])).collect());
         Ok(col(Float, Data::F64(vals), valid))
     };
     match f {
@@ -665,13 +689,23 @@ fn function(f: Fun, args: Vec<Datum>, ty: DataType, n: usize) -> Result<Datum> {
         Fun::Round if args.len() == 2 => {
             let digits = |d: i64| 10f64.powi(d.clamp(-300, 300) as i32);
             if ty == Int {
-                let v = zip(ints(x), ints(&args[1]), n, |v, d| if d >= 0 { v } else { ((v as f64 * digits(d)).round() / digits(d)) as i64 });
+                let v = zip(ints(x), ints(&args[1]), n, |v, d| {
+                    if d >= 0 {
+                        v
+                    } else {
+                        ((v as f64 * digits(d)).round() / digits(d)) as i64
+                    }
+                });
                 return Ok(col(Int, Data::I64(v), valid));
             }
             let v = zip(floats(x), ints(&args[1]), n, |v, d| {
                 let p = digits(d);
                 let r = round_scaled(v, p) / p;
-                if r.is_finite() { r } else { v }
+                if r.is_finite() {
+                    r
+                } else {
+                    v
+                }
             });
             Ok(col(Float, Data::F64(v), valid))
         }
@@ -697,33 +731,41 @@ fn function(f: Fun, args: Vec<Datum>, ty: DataType, n: usize) -> Result<Datum> {
             Ok(col(Int, Data::I64(codes.iter().map(|&k| dict[k as usize].chars().count() as i64).collect()), valid))
         }
         Fun::Substr | Fun::Replace | Fun::StartsWith | Fun::Contains => {
-            let vals: Vec<Value> = (0..n).map(|i| {
-                let get = |k: usize| args[k].get(i);
-                let (Value::Str(s), b) = (get(0), get(1)) else { return Value::Null };
-                match (f, b) {
-                    (Fun::Substr, Value::Int(from)) => {
-                        let len = match args.get(2).map(|a| a.get(i)) {
-                            None => i64::MAX,
-                            Some(Value::Int(l)) => l,
-                            _ => return Value::Null,
-                        };
-                        // Positions start at 1. A negative start counts from the end.
-                        let total = s.chars().count() as i64;
-                        let start = if from < 0 { (total + from).max(0) } else { from - 1 };
-                        let end = start.saturating_add(len).min(total);
-                        let start = start.max(0);
-                        Value::Str(s.chars().skip(start as usize).take((end - start).max(0) as usize).collect::<String>().into())
-                    }
-                    (Fun::Replace, Value::Str(a)) => match get(2) {
-                        Value::Str(_) if a.is_empty() => Value::Str(s),
-                        Value::Str(b) => Value::Str(s.replace(a.as_ref(), &b).into()),
+            let vals: Vec<Value> = (0..n)
+                .map(|i| {
+                    let get = |k: usize| args[k].get(i);
+                    let (Value::Str(s), b) = (get(0), get(1)) else { return Value::Null };
+                    match (f, b) {
+                        (Fun::Substr, Value::Int(from)) => {
+                            let len = match args.get(2).map(|a| a.get(i)) {
+                                None => i64::MAX,
+                                Some(Value::Int(l)) => l,
+                                _ => return Value::Null,
+                            };
+                            // Positions start at 1. A negative start counts from the end.
+                            let total = s.chars().count() as i64;
+                            let start = if from < 0 { (total + from).max(0) } else { from - 1 };
+                            let end = start.saturating_add(len).min(total);
+                            let start = start.max(0);
+                            Value::Str(
+                                s.chars()
+                                    .skip(start as usize)
+                                    .take((end - start).max(0) as usize)
+                                    .collect::<String>()
+                                    .into(),
+                            )
+                        }
+                        (Fun::Replace, Value::Str(a)) => match get(2) {
+                            Value::Str(_) if a.is_empty() => Value::Str(s),
+                            Value::Str(b) => Value::Str(s.replace(a.as_ref(), &b).into()),
+                            _ => Value::Null,
+                        },
+                        (Fun::StartsWith, Value::Str(a)) => Value::Bool(s.starts_with(a.as_ref())),
+                        (Fun::Contains, Value::Str(a)) => Value::Bool(s.contains(a.as_ref())),
                         _ => Value::Null,
-                    },
-                    (Fun::StartsWith, Value::Str(a)) => Value::Bool(s.starts_with(a.as_ref())),
-                    (Fun::Contains, Value::Str(a)) => Value::Bool(s.contains(a.as_ref())),
-                    _ => Value::Null,
-                }
-            }).collect();
+                    }
+                })
+                .collect();
             Ok(Datum::Col(Arc::new(Column::from_values(&vals, ty))))
         }
         Fun::Extract(_) | Fun::Trunc(_) | Fun::DayName | Fun::MonthName => {
@@ -737,29 +779,38 @@ fn function(f: Fun, args: Vec<Datum>, ty: DataType, n: usize) -> Result<Datum> {
                 Fun::Trunc(p) => {
                     // Times are usually sorted or clustered, so remember the last period.
                     let (mut lo, mut hi) = (0, 0);
-                    let out = v.iter().map(|&t| {
-                        let t = t * scale;
-                        if t < lo || t >= hi {
-                            (lo, hi) = period(t, p);
-                        }
-                        lo.div_euclid(scale)
-                    }).collect();
+                    let out = v
+                        .iter()
+                        .map(|&t| {
+                            let t = t * scale;
+                            if t < lo || t >= hi {
+                                (lo, hi) = period(t, p);
+                            }
+                            lo.div_euclid(scale)
+                        })
+                        .collect();
                     Ok(col(ty, Data::I64(out), valid))
                 }
                 Fun::Extract(p) => {
-                    let cached = matches!(p, Part::Day | Part::Month | Part::Year | Part::Quarter | Part::Week | Part::DayOfYear);
+                    let cached = matches!(
+                        p,
+                        Part::Day | Part::Month | Part::Year | Part::Quarter | Part::Week | Part::DayOfYear
+                    );
                     let (mut day, mut last) = (i64::MIN, 0);
-                    let out = v.iter().map(|&t| {
-                        let t = t * scale;
-                        if !cached {
-                            return extract(t, p);
-                        }
-                        let d = t.div_euclid(DAY_US);
-                        if d != day {
-                            (day, last) = (d, extract(t, p));
-                        }
-                        last
-                    }).collect();
+                    let out = v
+                        .iter()
+                        .map(|&t| {
+                            let t = t * scale;
+                            if !cached {
+                                return extract(t, p);
+                            }
+                            let d = t.div_euclid(DAY_US);
+                            if d != day {
+                                (day, last) = (d, extract(t, p));
+                            }
+                            last
+                        })
+                        .collect();
                     Ok(col(Int, Data::I64(out), valid))
                 }
                 _ => {
@@ -806,7 +857,15 @@ mod tests {
         let (t, f, u) = (Some(true), Some(false), None);
         let a = c(&[t, t, t, f, f, f, u, u, u]);
         let b = c(&[t, f, u, t, f, u, t, f, u]);
-        let show = |d: Datum| (0..9).map(|i| match d.get(i) { Value::Bool(true) => 'T', Value::Bool(_) => 'F', _ => '?' }).collect::<String>();
+        let show = |d: Datum| {
+            (0..9)
+                .map(|i| match d.get(i) {
+                    Value::Bool(true) => 'T',
+                    Value::Bool(_) => 'F',
+                    _ => '?',
+                })
+                .collect::<String>()
+        };
         assert_eq!(show(logic(BinOp::And, a.clone(), b.clone(), 9).unwrap()), "TF?FFF?F?");
         assert_eq!(show(logic(BinOp::Or, a, b, 9).unwrap()), "TTTTF?T??");
     }

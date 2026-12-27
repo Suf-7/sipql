@@ -16,9 +16,9 @@ struct Parser {
 }
 
 const RESERVED: [&str; 33] = [
-    "select", "from", "where", "group", "having", "order", "limit", "offset", "union", "join", "inner", "left", "right",
-    "full", "cross", "on", "using", "and", "or", "not", "as", "case", "when", "then", "else", "end", "is", "in",
-    "like", "between", "with", "distinct", "version",
+    "select", "from", "where", "group", "having", "order", "limit", "offset", "union", "join", "inner", "left",
+    "right", "full", "cross", "on", "using", "and", "or", "not", "as", "case", "when", "then", "else", "end", "is",
+    "in", "like", "between", "with", "distinct", "version",
 ];
 
 pub fn parse(sql: &str) -> Result<Statement> {
@@ -54,7 +54,8 @@ impl Parser {
         hit
     }
     fn words(&mut self, a: &str, b: &str) -> bool {
-        let second = matches!(self.toks.get(self.pos + 1).map(|t| &t.tok), Some(Tok::Word(x)) if x.eq_ignore_ascii_case(b));
+        let second =
+            matches!(self.toks.get(self.pos + 1).map(|t| &t.tok), Some(Tok::Word(x)) if x.eq_ignore_ascii_case(b));
         if self.is_word(a) && second {
             self.pos += 2;
             return true;
@@ -62,7 +63,11 @@ impl Parser {
         false
     }
     fn need_word(&mut self, w: &str) -> Result<()> {
-        if self.word(w) { Ok(()) } else { Err(self.unexpected(&w.to_uppercase())) }
+        if self.word(w) {
+            Ok(())
+        } else {
+            Err(self.unexpected(&w.to_uppercase()))
+        }
     }
     fn sym(&mut self, s: &str) -> bool {
         let hit = matches!(self.peek(), Tok::Sym(x) if *x == s);
@@ -72,7 +77,11 @@ impl Parser {
         hit
     }
     fn need(&mut self, s: &str) -> Result<()> {
-        if self.sym(s) { Ok(()) } else { Err(self.unexpected(&format!("'{s}'"))) }
+        if self.sym(s) {
+            Ok(())
+        } else {
+            Err(self.unexpected(&format!("'{s}'")))
+        }
     }
     fn unexpected(&self, wanted: &str) -> String {
         let t = &self.toks[self.pos];
@@ -230,7 +239,9 @@ impl Parser {
                 self.need_word("join")?;
                 (JoinKind::Left, true)
             } else if self.is_word("right") || self.is_word("full") {
-                return Err("Only INNER, LEFT and CROSS joins are supported. A RIGHT join can be written as a LEFT join".into());
+                return Err(
+                    "Only INNER, LEFT and CROSS joins are supported. A RIGHT join can be written as a LEFT join".into(),
+                );
             } else {
                 return Ok(left);
             };
@@ -312,11 +323,7 @@ impl Parser {
         if self.depth > 200 {
             return Err("The expression is nested too deeply".into());
         }
-        let mut left = if min <= 3 && self.word("not") {
-            Expr::Not(Box::new(self.binary(3)?))
-        } else {
-            self.unary()?
-        };
+        let mut left = if min <= 3 && self.word("not") { Expr::Not(Box::new(self.binary(3)?)) } else { self.unary()? };
         loop {
             if let Some((op, power)) = self.operator() {
                 if power < min {
@@ -340,10 +347,19 @@ impl Parser {
                     Expr::IsNull(Box::new(left), not)
                 } else {
                     // `x IS TRUE` is never NULL, unlike `x = TRUE`.
-                    let want = if self.word("true") { true } else { self.need_word("false")?; false };
+                    let want = if self.word("true") {
+                        true
+                    } else {
+                        self.need_word("false")?;
+                        false
+                    };
                     let e = Expr::Binary(BinOp::Eq, Box::new(left), Box::new(Expr::Lit(Value::Bool(want))));
                     let e = func("coalesce", vec![e, Expr::Lit(Value::Bool(false))]);
-                    if not { Expr::Not(Box::new(e)) } else { e }
+                    if not {
+                        Expr::Not(Box::new(e))
+                    } else {
+                        e
+                    }
                 };
                 continue;
             }
@@ -470,7 +486,11 @@ impl Parser {
                         let k = k.to_string();
                         self.next();
                         let Tok::Str(s) = self.next() else { unreachable!() };
-                        let v = if k == "date" { parse_date(&s).map(Value::Date) } else { parse_timestamp(&s).map(Value::Timestamp) };
+                        let v = if k == "date" {
+                            parse_date(&s).map(Value::Date)
+                        } else {
+                            parse_timestamp(&s).map(Value::Timestamp)
+                        };
                         return v.map(Expr::Lit).ok_or(format!("'{s}' is not a valid {k}"));
                     }
                     "interval" if followed_by(self, |t| matches!(t, Tok::Str(_) | Tok::Num(_))) => {
@@ -494,7 +514,9 @@ impl Parser {
                     _ => {}
                 }
                 // LEFT is a keyword and also a function.
-                if followed_by(self, |t| *t == Tok::Sym("(")) && (w.eq_ignore_ascii_case("left") || !RESERVED.contains(&w.to_lowercase().as_str())) {
+                if followed_by(self, |t| *t == Tok::Sym("("))
+                    && (w.eq_ignore_ascii_case("left") || !RESERVED.contains(&w.to_lowercase().as_str()))
+                {
                     self.next();
                     return self.call(w.to_lowercase());
                 }

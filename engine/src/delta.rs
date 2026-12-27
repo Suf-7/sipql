@@ -108,17 +108,21 @@ impl DeltaLog {
     }
 
     pub fn history(&self) -> Vec<Commit> {
-        self.commits.iter().enumerate().map(|(v, actions)| {
-            let info = actions.iter().find_map(|a| a.get("commitInfo"));
-            let count = |k| actions.iter().filter(|a| a.get(k).is_some()).count();
-            Commit {
-                version: v as u64,
-                timestamp: info.and_then(|i| i["timestamp"].as_i64()).map(|ms| ms * 1000),
-                operation: info.and_then(|i| i["operation"].as_str()).unwrap_or("UNKNOWN").into(),
-                added: count("add"),
-                removed: count("remove"),
-            }
-        }).collect()
+        self.commits
+            .iter()
+            .enumerate()
+            .map(|(v, actions)| {
+                let info = actions.iter().find_map(|a| a.get("commitInfo"));
+                let count = |k| actions.iter().filter(|a| a.get(k).is_some()).count();
+                Commit {
+                    version: v as u64,
+                    timestamp: info.and_then(|i| i["timestamp"].as_i64()).map(|ms| ms * 1000),
+                    operation: info.and_then(|i| i["operation"].as_str()).unwrap_or("UNKNOWN").into(),
+                    added: count("add"),
+                    removed: count("remove"),
+                }
+            })
+            .collect()
     }
 
     pub fn snapshot(&self, version: Option<u64>) -> Result<Snapshot> {
@@ -148,7 +152,10 @@ impl DeltaLog {
                 if m["partitionColumns"].as_array().is_some_and(|p| !p.is_empty()) {
                     return Err("Partitioned Delta tables are not supported".into());
                 }
-                fields = schema["fields"].as_array().into_iter().flatten()
+                fields = schema["fields"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
                     .filter_map(|f| Some((f["name"].as_str()?.to_string(), field_type(&f["type"])?)))
                     .collect();
             }
@@ -160,15 +167,18 @@ impl DeltaLog {
                 let path = decode_path(a["path"].as_str().ok_or("Delta add action has no path")?);
                 let s: Json = a["stats"].as_str().and_then(|s| serde_json::from_str(s).ok()).unwrap_or(Json::Null);
                 let rows = s["numRecords"].as_u64();
-                let stats = fields.iter().map(|(name, ty)| {
-                    let st = Stats {
-                        min: stat(s["minValues"].get(name), *ty, false),
-                        max: stat(s["maxValues"].get(name), *ty, true),
-                        nulls: s["nullCount"].get(name).and_then(|n| n.as_u64()),
-                        rows: rows.unwrap_or(0),
-                    };
-                    (name.clone(), st)
-                }).collect();
+                let stats = fields
+                    .iter()
+                    .map(|(name, ty)| {
+                        let st = Stats {
+                            min: stat(s["minValues"].get(name), *ty, false),
+                            max: stat(s["maxValues"].get(name), *ty, true),
+                            nulls: s["nullCount"].get(name).and_then(|n| n.as_u64()),
+                            rows: rows.unwrap_or(0),
+                        };
+                        (name.clone(), st)
+                    })
+                    .collect();
                 files.retain(|f| f.path != path);
                 files.push(DeltaFile { path, size: a["size"].as_u64().unwrap_or(0), rows, stats });
             }

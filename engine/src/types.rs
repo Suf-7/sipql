@@ -79,9 +79,7 @@ impl Value {
     pub fn compare(&self, other: &Value) -> Option<Ordering> {
         match (self, other) {
             (Value::Str(a), Value::Str(b)) => Some(a.cmp(b)),
-            (Value::Float(_), _) | (_, Value::Float(_)) => {
-                self.as_f64()?.partial_cmp(&other.as_f64()?)
-            }
+            (Value::Float(_), _) | (_, Value::Float(_)) => self.as_f64()?.partial_cmp(&other.as_f64()?),
             _ if self.ty() == other.ty() => Some(self.as_i64()?.cmp(&other.as_i64()?)),
             _ => None,
         }
@@ -119,7 +117,10 @@ pub enum Data {
     F64(Vec<f64>),
     Bool(Vec<bool>),
     /// Strings always stay dictionary encoded, so filters and group-bys work on codes.
-    Str { codes: Vec<u32>, dict: Dict },
+    Str {
+        codes: Vec<u32>,
+        dict: Dict,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -150,7 +151,7 @@ impl Column {
     }
     #[inline]
     pub fn is_valid(&self, i: usize) -> bool {
-        self.valid.as_ref().map_or(true, |v| v[i])
+        self.valid.as_ref().is_none_or(|v| v[i])
     }
     pub fn get(&self, i: usize) -> Value {
         if !self.is_valid(i) {
@@ -189,10 +190,8 @@ impl Column {
             DataType::Float => Data::F64(vals.iter().map(|v| v.as_f64().unwrap_or(0.0)).collect()),
             DataType::Bool => Data::Bool(vals.iter().map(|v| matches!(v, Value::Bool(true))).collect()),
             DataType::Str => {
-                let dict: Vec<Arc<str>> = vals
-                    .iter()
-                    .map(|v| if let Value::Str(s) = v { s.clone() } else { "".into() })
-                    .collect();
+                let dict: Vec<Arc<str>> =
+                    vals.iter().map(|v| if let Value::Str(s) = v { s.clone() } else { "".into() }).collect();
                 Data::Str { codes: (0..vals.len() as u32).collect(), dict: Arc::new(dict) }
             }
             _ => Data::I64(vals.iter().map(|v| v.as_i64().unwrap_or(0)).collect()),
@@ -227,9 +226,7 @@ impl Column {
             Data::I64(v) => Data::I64(v[from..to].to_vec()),
             Data::F64(v) => Data::F64(v[from..to].to_vec()),
             Data::Bool(v) => Data::Bool(v[from..to].to_vec()),
-            Data::Str { codes, dict } => {
-                Data::Str { codes: codes[from..to].to_vec(), dict: dict.clone() }
-            }
+            Data::Str { codes, dict } => Data::Str { codes: codes[from..to].to_vec(), dict: dict.clone() },
         };
         Column::new(self.ty, data, self.valid.as_ref().map(|v| v[from..to].to_vec()))
     }
@@ -249,14 +246,18 @@ impl Column {
             DataType::Float => {
                 let mut out = Vec::with_capacity(n);
                 for c in cols {
-                    if let Data::F64(v) = &c.data { out.extend_from_slice(v) }
+                    if let Data::F64(v) = &c.data {
+                        out.extend_from_slice(v)
+                    }
                 }
                 Data::F64(out)
             }
             DataType::Bool => {
                 let mut out = Vec::with_capacity(n);
                 for c in cols {
-                    if let Data::Bool(v) = &c.data { out.extend_from_slice(v) }
+                    if let Data::Bool(v) = &c.data {
+                        out.extend_from_slice(v)
+                    }
                 }
                 Data::Bool(out)
             }
@@ -293,7 +294,9 @@ impl Column {
             _ => {
                 let mut out = Vec::with_capacity(n);
                 for c in cols {
-                    if let Data::I64(v) = &c.data { out.extend_from_slice(v) }
+                    if let Data::I64(v) = &c.data {
+                        out.extend_from_slice(v)
+                    }
                 }
                 Data::I64(out)
             }
@@ -391,10 +394,7 @@ pub fn format_date(d: i64) -> String {
 pub fn format_timestamp(t: i64) -> String {
     let us = t.rem_euclid(DAY_US);
     let s = us / 1_000_000;
-    let mut out = format!(
-        "{} {:02}:{:02}:{:02}",
-        format_date(t.div_euclid(DAY_US)), s / 3600, s / 60 % 60, s % 60
-    );
+    let mut out = format!("{} {:02}:{:02}:{:02}", format_date(t.div_euclid(DAY_US)), s / 3600, s / 60 % 60, s % 60);
     if us % 1_000_000 != 0 {
         out += format!(".{:06}", us % 1_000_000).trim_end_matches('0');
     }
@@ -415,8 +415,7 @@ pub fn parse_date(s: &str) -> Option<i64> {
 /// `2025-01-05`, `2025-01-05 07:30`, `2025-01-05T07:30:00.123Z`. A UTC offset is applied.
 pub fn parse_timestamp(s: &str) -> Option<i64> {
     let s = s.trim();
-    let Some(date) = s.get(..10) else { return None };
-    let day = parse_date(date)?;
+    let day = parse_date(s.get(..10)?)?;
     let mut rest = s[10..].trim_start_matches(['T', ' ']).trim_end_matches('Z').to_string();
     let mut offset = 0;
     if let Some(p) = rest.rfind(['+', '-']) {

@@ -129,7 +129,10 @@ impl Store {
             }
         }
         while self.cached > CACHE_LIMIT {
-            let oldest = self.files.iter().enumerate()
+            let oldest = self
+                .files
+                .iter()
+                .enumerate()
                 .flat_map(|(i, f)| f.segments.iter().map(move |(o, s)| (s.used, i, *o)))
                 .min();
             let Some((_, i, o)) = oldest else { break };

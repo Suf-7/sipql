@@ -94,9 +94,16 @@ impl Scan {
         // With a row limit, start with one row group and widen only if that was not enough.
         let window = if node.limit.is_some() { 1 } else { WINDOW };
         Scan {
-            node, filter_cols, window,
-            started: false, next_file: 0, tasks: VecDeque::new(), out: VecDeque::new(),
-            join_filters: vec![], produced: 0, trace_base: 0,
+            node,
+            filter_cols,
+            window,
+            started: false,
+            next_file: 0,
+            tasks: VecDeque::new(),
+            out: VecDeque::new(),
+            join_filters: vec![],
+            produced: 0,
+            trace_base: 0,
         }
     }
 
@@ -112,6 +119,7 @@ impl Scan {
             cx.trace.push(FileTrace {
                 table: self.node.alias.clone(),
                 path: f.path.clone(),
+                label: f.label(),
                 size: f.size,
                 rows: f.rows.unwrap_or(0),
                 state: if self.node.files.contains(&i) { "unread" } else { "skipped_by_log" },
@@ -125,7 +133,8 @@ impl Scan {
             let cols = &node.cols;
             let base = self.trace_base;
             node.files.retain(|&f| {
-                let keep = filters.iter().all(|(c, k)| table.files[f].stats.get(cols[*c]).map_or(true, |s| key_match(k, s)));
+                let keep =
+                    filters.iter().all(|(c, k)| table.files[f].stats.get(cols[*c]).is_none_or(|s| key_match(k, s)));
                 if !keep {
                     cx.trace[base + f].state = "skipped_by_join";
                 }
@@ -141,10 +150,15 @@ impl Scan {
         let Some(meta) = footer(cx, f.file)? else { return Ok(false) };
         self.next_file += 1;
         let table = &self.node.table;
-        let leaves: Vec<Option<usize>> = self.node.cols.iter().map(|&c| {
-            let name = &table.fields[c].0;
-            meta.leaves.iter().position(|l| l.name == *name)
-        }).collect();
+        let leaves: Vec<Option<usize>> = self
+            .node
+            .cols
+            .iter()
+            .map(|&c| {
+                let name = &table.fields[c].0;
+                meta.leaves.iter().position(|l| l.name == *name)
+            })
+            .collect();
         let leaves = Arc::new(leaves);
         let names = Arc::new(meta.leaves.iter().map(|l| l.name.clone()).collect::<Vec<_>>());
         let trace = self.trace_base + at;
@@ -155,7 +169,7 @@ impl Scan {
             if cx.options.row_group_skipping {
                 if !self.node.filters.iter().all(|p| may_match(p, &stats)) {
                     state = "skipped_by_footer";
-                } else if !self.join_filters.iter().all(|(c, k)| stats(*c).map_or(true, |s| key_match(k, &s))) {
+                } else if !self.join_filters.iter().all(|(c, k)| stats(*c).is_none_or(|s| key_match(k, &s))) {
                     state = "skipped_by_join";
                 }
             }
@@ -221,7 +235,11 @@ fn intersect(a: &[RowRange], b: &[RowRange]) -> Vec<RowRange> {
         if lo < hi {
             out.push((lo, hi));
         }
-        if a[i].1 < b[j].1 { i += 1 } else { j += 1 }
+        if a[i].1 < b[j].1 {
+            i += 1
+        } else {
+            j += 1
+        }
     }
     out
 }
@@ -342,13 +360,15 @@ impl Task {
                     Some((all, pick)) => {
                         // Where each row landed in the pages that were read.
                         let (mut p, mut base) = (0, 0u64);
-                        rows.iter().map(|&r| {
-                            while r as u64 >= all[pick[p]].first_row + all[pick[p]].rows {
-                                base += all[pick[p]].rows;
-                                p += 1;
-                            }
-                            (base + r as u64 - all[pick[p]].first_row) as u32
-                        }).collect()
+                        rows.iter()
+                            .map(|&r| {
+                                while r as u64 >= all[pick[p]].first_row + all[pick[p]].rows {
+                                    base += all[pick[p]].rows;
+                                    p += 1;
+                                }
+                                (base + r as u64 - all[pick[p]].first_row) as u32
+                            })
+                            .collect()
                     }
                 };
                 col = col.take(&at);
@@ -364,10 +384,20 @@ impl Task {
     }
 
     /// Step 4: run the filters and shrink every loaded column to the survivors.
-    fn apply_filters(&mut self, filters: &[BExpr], join_filters: &[(usize, KeyFilter)], types: &[DataType]) -> Result<()> {
+    fn apply_filters(
+        &mut self,
+        filters: &[BExpr],
+        join_filters: &[(usize, KeyFilter)],
+        types: &[DataType],
+    ) -> Result<()> {
         let total = self.meta.row_groups[self.group].rows as usize;
         let n = self.rows.as_ref().map_or(total, |r| r.len());
-        let cols = self.cols.iter().zip(types).map(|(c, t)| c.clone().unwrap_or_else(|| Arc::new(Column::empty(*t)))).collect();
+        let cols = self
+            .cols
+            .iter()
+            .zip(types)
+            .map(|(c, t)| c.clone().unwrap_or_else(|| Arc::new(Column::empty(*t))))
+            .collect();
         let b = Batch { cols, len: n };
         let mut keep: Option<Vec<u32>> = None;
         let mut narrow = |rows: Vec<u32>| {
@@ -409,11 +439,20 @@ impl Task {
     }
 
     /// Get as far as the available bytes allow.
-    fn advance(&mut self, cx: &mut Cx, node: &ScanNode, filter_cols: &[usize], join_filters: &[(usize, KeyFilter)]) -> Result<()> {
+    fn advance(
+        &mut self,
+        cx: &mut Cx,
+        node: &ScanNode,
+        filter_cols: &[usize],
+        join_filters: &[(usize, KeyFilter)],
+    ) -> Result<()> {
         let all: Vec<usize> = (0..node.cols.len()).collect();
         if self.stage == Stage::Pages {
             let filtered = !filter_cols.is_empty();
-            if filtered && cx.options.page_skipping && !self.skip_pages(cx, (&node.filters, filter_cols, join_filters))? {
+            if filtered
+                && cx.options.page_skipping
+                && !self.skip_pages(cx, (&node.filters, filter_cols, join_filters))?
+            {
                 return Ok(());
             }
             if let (Some(l), false) = (node.limit, filtered) {
@@ -461,11 +500,13 @@ fn pages_with_rows(pages: &[PageLoc], rows: &[u32]) -> Vec<usize> {
             return pages_for(pages, &[(a as u64, b as u64 + 1)]);
         }
     }
-    (0..pages.len()).filter(|&i| {
-        let p = &pages[i];
-        let at = rows.partition_point(|&r| (r as u64) < p.first_row);
-        at < rows.len() && (rows[at] as u64) < p.first_row + p.rows
-    }).collect()
+    (0..pages.len())
+        .filter(|&i| {
+            let p = &pages[i];
+            let at = rows.partition_point(|&r| (r as u64) < p.first_row);
+            at < rows.len() && (rows[at] as u64) < p.first_row + p.rows
+        })
+        .collect()
 }
 
 impl Op for Scan {

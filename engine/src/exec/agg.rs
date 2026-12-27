@@ -76,9 +76,15 @@ impl State {
         macro_rules! each {
             ($vals:expr, |$g:ident, $x:ident| $body:expr) => {
                 match &c.valid {
-                    None => groups.iter().zip($vals).for_each(|(&g, &$x)| { let $g = g as usize; $body }),
+                    None => groups.iter().zip($vals).for_each(|(&g, &$x)| {
+                        let $g = g as usize;
+                        $body
+                    }),
                     Some(ok) => groups.iter().zip($vals).zip(ok).for_each(|((&g, &$x), ok)| {
-                        if *ok { let $g = g as usize; $body }
+                        if *ok {
+                            let $g = g as usize;
+                            $body
+                        }
                     }),
                 }
             };
@@ -176,20 +182,23 @@ impl State {
                 Some(v.iter().map(|(n, ..)| *n > 1.0).collect()),
             ),
             State::Quantile(v, q) => {
-                let vals: Vec<Value> = v.into_iter().map(|mut x| {
-                    if x.is_empty() {
-                        return Value::Null;
-                    }
-                    let at = q * (x.len() - 1) as f64;
-                    let (lo, frac) = (at.floor() as usize, at.fract());
-                    let (_, a, rest) = x.select_nth_unstable_by(lo, |a, b| cmp_f64(*a, *b));
-                    let a = *a;
-                    if frac == 0.0 {
-                        return Value::Float(a);
-                    }
-                    let b = rest.iter().copied().min_by(|a, b| cmp_f64(*a, *b)).unwrap_or(a);
-                    Value::Float(a + (b - a) * frac)
-                }).collect();
+                let vals: Vec<Value> = v
+                    .into_iter()
+                    .map(|mut x| {
+                        if x.is_empty() {
+                            return Value::Null;
+                        }
+                        let at = q * (x.len() - 1) as f64;
+                        let (lo, frac) = (at.floor() as usize, at.fract());
+                        let (_, a, rest) = x.select_nth_unstable_by(lo, |a, b| cmp_f64(*a, *b));
+                        let a = *a;
+                        if frac == 0.0 {
+                            return Value::Float(a);
+                        }
+                        let b = rest.iter().copied().min_by(|a, b| cmp_f64(*a, *b)).unwrap_or(a);
+                        Value::Float(a + (b - a) * frac)
+                    })
+                    .collect();
                 Column::from_values(&vals, ty)
             }
         }
@@ -227,13 +236,16 @@ impl Aggregate {
                 if let (Data::I64(v), None) = (&c.data, &c.valid) {
                     if v.iter().all(|x| (0..DIRECT as i64).contains(x)) {
                         self.direct.resize(DIRECT, u32::MAX);
-                        let ids: Vec<u32> = v.iter().map(|&x| {
-                            let id = &mut self.direct[x as usize];
-                            if *id == u32::MAX {
-                                *id = self.table.insert(&[x as u64, 0]).0;
-                            }
-                            *id
-                        }).collect();
+                        let ids: Vec<u32> = v
+                            .iter()
+                            .map(|&x| {
+                                let id = &mut self.direct[x as usize];
+                                if *id == u32::MAX {
+                                    *id = self.table.insert(&[x as u64, 0]).0;
+                                }
+                                *id
+                            })
+                            .collect();
                         return self.update(b, ids);
                     }
                 }
@@ -242,12 +254,15 @@ impl Aggregate {
             let w = self.encoder.width();
             // Sorted input repeats keys, so check the previous one first.
             let mut last: (&[u64], u32) = (&[], 0);
-            words.chunks_exact(w).map(|k| {
-                if k != last.0 {
-                    last = (k, self.table.insert(k).0);
-                }
-                last.1
-            }).collect()
+            words
+                .chunks_exact(w)
+                .map(|k| {
+                    if k != last.0 {
+                        last = (k, self.table.insert(k).0);
+                    }
+                    last.1
+                })
+                .collect()
         };
         self.update(b, ids)
     }
@@ -271,7 +286,8 @@ impl Aggregate {
 
     fn finish(&mut self) -> Batch {
         let n = if self.groups.is_empty() { 1 } else { self.table.len() };
-        let mut cols: Vec<ColRef> = (0..self.groups.len()).map(|k| Arc::new(self.encoder.decode(&self.table, k))).collect();
+        let mut cols: Vec<ColRef> =
+            (0..self.groups.len()).map(|k| Arc::new(self.encoder.decode(&self.table, k))).collect();
         for (a, mut s) in self.aggs.iter().zip(std::mem::take(&mut self.states)) {
             s.resize(n);
             cols.push(Arc::new(s.finish(a.ty)));

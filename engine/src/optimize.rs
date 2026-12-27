@@ -26,8 +26,15 @@ pub struct Options {
 
 impl Options {
     pub const NAMES: [&'static str; 9] = [
-        "filter_pushdown", "column_pruning", "file_skipping", "row_group_skipping", "page_skipping",
-        "late_materialization", "join_filters", "limit_pushdown", "metadata_answers",
+        "filter_pushdown",
+        "column_pruning",
+        "file_skipping",
+        "row_group_skipping",
+        "page_skipping",
+        "late_materialization",
+        "join_filters",
+        "limit_pushdown",
+        "metadata_answers",
     ];
     pub fn all(on: bool) -> Options {
         Options {
@@ -138,7 +145,9 @@ fn simplify(e: BExpr) -> BExpr {
                 (BExpr::Cast(x, DataType::Date), BExpr::Lit(Value::Date(d), _)) if x.ty() == DataType::Timestamp => {
                     period_range(op, x, d * DAY_US, (d + 1) * DAY_US).unwrap_or(BExpr::Binary(op, a, b, t))
                 }
-                (BExpr::Cast(x, DataType::Timestamp), BExpr::Lit(Value::Timestamp(v), _)) if x.ty() == DataType::Date => {
+                (BExpr::Cast(x, DataType::Timestamp), BExpr::Lit(Value::Timestamp(v), _))
+                    if x.ty() == DataType::Date =>
+                {
                     let d = v.div_euclid(DAY_US);
                     let exact = v.rem_euclid(DAY_US) == 0;
                     let (op, d) = match op {
@@ -243,7 +252,8 @@ fn push_filters(plan: Plan, mut preds: Vec<BExpr>) -> Plan {
         }
         Plan::Aggregate { input, groups, aggs, schema } => {
             let n = groups.len();
-            let (below, above): (Vec<_>, Vec<_>) = preds.into_iter().partition(|p| n > 0 && p.all_cols(&|i| i < n) && !p.all_cols(&|_| false));
+            let (below, above): (Vec<_>, Vec<_>) =
+                preds.into_iter().partition(|p| n > 0 && p.all_cols(&|i| i < n) && !p.all_cols(&|_| false));
             let below = below.into_iter().map(|p| p.inline(&groups).rewrite(&mut simplify)).collect();
             let input = Box::new(push_filters(*input, below));
             wrap_filter(Plan::Aggregate { input, groups, aggs, schema }, above)
@@ -279,9 +289,9 @@ fn push_filters(plan: Plan, mut preds: Vec<BExpr>) -> Plan {
         Plan::Window { input, calls, schema } => {
             // Safe only if the filter keeps or drops whole partitions.
             let base = schema.len() - calls.len();
-            let whole = |i: usize| i < base && calls.iter().all(|c| {
-                c.partition.iter().any(|p| matches!(p, BExpr::Col(k, _) if *k == i))
-            });
+            let whole = |i: usize| {
+                i < base && calls.iter().all(|c| c.partition.iter().any(|p| matches!(p, BExpr::Col(k, _) if *k == i)))
+            };
             let (below, above): (Vec<_>, Vec<_>) =
                 preds.into_iter().partition(|p| p.all_cols(&whole) && !p.all_cols(&|_| false));
             wrap_filter(Plan::Window { input: Box::new(push_filters(*input, below)), calls, schema }, above)
@@ -289,9 +299,9 @@ fn push_filters(plan: Plan, mut preds: Vec<BExpr>) -> Plan {
         Plan::Sort { input, keys, limit: None } => {
             Plan::Sort { input: Box::new(push_filters(*input, preds)), keys, limit: None }
         }
-        Plan::Union { inputs } => Plan::Union {
-            inputs: inputs.into_iter().map(|i| push_filters(i, preds.clone())).collect(),
-        },
+        Plan::Union { inputs } => {
+            Plan::Union { inputs: inputs.into_iter().map(|i| push_filters(i, preds.clone())).collect() }
+        }
         // A filter must not move below a limit, because that changes which rows are kept.
         mut other => {
             for i in other.inputs_mut() {
@@ -394,9 +404,13 @@ fn metadata_value(a: &AggCall, s: &ScanNode, exprs: Option<&Vec<BExpr>>) -> Opti
                 let v = if a.f == AggFn::Min { &s.min } else { &s.max };
                 match v {
                     Some(v) => {
-                        let better = best.as_ref().map_or(true, |b| {
+                        let better = best.as_ref().is_none_or(|b| {
                             let o = v.compare(b);
-                            o == Some(if a.f == AggFn::Min { std::cmp::Ordering::Less } else { std::cmp::Ordering::Greater })
+                            o == Some(if a.f == AggFn::Min {
+                                std::cmp::Ordering::Less
+                            } else {
+                                std::cmp::Ordering::Greater
+                            })
                         });
                         if better {
                             best = Some(v.clone());
@@ -417,11 +431,13 @@ fn prune_columns(plan: Plan, need: &[bool]) -> (Plan, Vec<usize>) {
     /// old position -> new position, for a list of kept flags
     fn positions(keep: &[bool]) -> Vec<usize> {
         let mut next = 0;
-        keep.iter().map(|k| {
-            let at = if *k { next } else { usize::MAX };
-            next += *k as usize;
-            at
-        }).collect()
+        keep.iter()
+            .map(|k| {
+                let at = if *k { next } else { usize::MAX };
+                next += *k as usize;
+                at
+            })
+            .collect()
     }
     fn keep_only<T>(v: Vec<T>, keep: &[bool]) -> Vec<T> {
         v.into_iter().zip(keep).filter(|(_, k)| **k).map(|(x, _)| x).collect()
@@ -465,8 +481,12 @@ fn prune_columns(plan: Plan, need: &[bool]) -> (Plan, Vec<usize>) {
             let (input, map) = prune_columns(*input, &below);
             let fix = |e: BExpr| e.remap(&|i| map[i]);
             let groups = groups.into_iter().map(fix).collect();
-            let aggs = aggs.into_iter().map(|a| AggCall { arg: a.arg.map(fix), filter: a.filter.map(fix), ..a }).collect();
-            (Plan::Aggregate { input: Box::new(input), groups, aggs, schema: keep_only(schema, &keep) }, positions(&keep))
+            let aggs =
+                aggs.into_iter().map(|a| AggCall { arg: a.arg.map(fix), filter: a.filter.map(fix), ..a }).collect();
+            (
+                Plan::Aggregate { input: Box::new(input), groups, aggs, schema: keep_only(schema, &keep) },
+                positions(&keep),
+            )
         }
         Plan::Join { left, right, kind, on, runtime } => {
             let nl = left.schema().len();
@@ -479,7 +499,8 @@ fn prune_columns(plan: Plan, need: &[bool]) -> (Plan, Vec<usize>) {
             let (right, rm) = prune_columns(*right, &r);
             let on = on.into_iter().map(|(a, b)| (a.remap(&|i| lm[i]), b.remap(&|i| rm[i]))).collect();
             let shift = left.schema().len();
-            let map = lm.into_iter().chain(rm.into_iter().map(|i| if i == usize::MAX { i } else { i + shift })).collect();
+            let map =
+                lm.into_iter().chain(rm.into_iter().map(|i| if i == usize::MAX { i } else { i + shift })).collect();
             (Plan::Join { left: Box::new(left), right: Box::new(right), kind, on, runtime }, map)
         }
         Plan::Window { input, calls, schema } => {
@@ -491,12 +512,15 @@ fn prune_columns(plan: Plan, need: &[bool]) -> (Plan, Vec<usize>) {
             calls.iter().flat_map(exprs).for_each(|e| e.mark_cols(&mut below));
             let (input, map) = prune_columns(*input, &below);
             let fix = |e: BExpr| e.remap(&|i| map[i]);
-            let calls: Vec<WinCall> = calls.into_iter().map(|c| WinCall {
-                arg: c.arg.map(fix),
-                partition: c.partition.into_iter().map(fix).collect(),
-                order: sort_keys(c.order, &map),
-                ..c
-            }).collect();
+            let calls: Vec<WinCall> = calls
+                .into_iter()
+                .map(|c| WinCall {
+                    arg: c.arg.map(fix),
+                    partition: c.partition.into_iter().map(fix).collect(),
+                    order: sort_keys(c.order, &map),
+                    ..c
+                })
+                .collect();
             let mut out = input.schema();
             let width = out.len();
             let full: Vec<usize> = map.into_iter().chain((0..calls.len()).map(|i| width + i)).collect();
@@ -516,19 +540,22 @@ fn prune_columns(plan: Plan, need: &[bool]) -> (Plan, Vec<usize>) {
         }
         Plan::Union { inputs } => {
             // Inputs may keep different extra columns, so line them up again.
-            let inputs = inputs.into_iter().map(|p| {
-                let schema = p.schema();
-                let (p, map) = prune_columns(p, need);
-                let want: Vec<usize> = (0..schema.len()).filter(|i| need[*i]).collect();
-                if p.schema().len() == want.len() {
-                    return p;
-                }
-                Plan::Project {
-                    input: Box::new(p),
-                    exprs: want.iter().map(|&i| BExpr::Col(map[i], schema[i].ty)).collect(),
-                    schema: want.iter().map(|&i| schema[i].clone()).collect(),
-                }
-            }).collect();
+            let inputs = inputs
+                .into_iter()
+                .map(|p| {
+                    let schema = p.schema();
+                    let (p, map) = prune_columns(p, need);
+                    let want: Vec<usize> = (0..schema.len()).filter(|i| need[*i]).collect();
+                    if p.schema().len() == want.len() {
+                        return p;
+                    }
+                    Plan::Project {
+                        input: Box::new(p),
+                        exprs: want.iter().map(|&i| BExpr::Col(map[i], schema[i].ty)).collect(),
+                        schema: want.iter().map(|&i| schema[i].clone()).collect(),
+                    }
+                })
+                .collect();
             (Plan::Union { inputs }, positions(need))
         }
         Plan::Values { schema, rows, note } => {
@@ -542,16 +569,26 @@ fn estimate(p: &Plan) -> f64 {
     match p {
         Plan::Scan(s) => {
             let rows: f64 = s.files.iter().map(|&f| s.table.files[f].rows.unwrap_or(1_000_000) as f64).sum();
-            let factor: f64 = s.filters.iter().map(|f| match f {
-                BExpr::Binary(BinOp::Eq, ..) | BExpr::InList(_, _, false) => 0.05,
-                BExpr::Binary(BinOp::Ne, ..) => 0.9,
-                _ => 0.3,
-            }).product();
+            let factor: f64 = s
+                .filters
+                .iter()
+                .map(|f| match f {
+                    BExpr::Binary(BinOp::Eq, ..) | BExpr::InList(_, _, false) => 0.05,
+                    BExpr::Binary(BinOp::Ne, ..) => 0.9,
+                    _ => 0.3,
+                })
+                .product();
             rows * factor
         }
         Plan::Values { rows, .. } => rows.len() as f64,
         Plan::Filter { input, .. } => estimate(input) * 0.3,
-        Plan::Aggregate { input, groups, .. } => if groups.is_empty() { 1.0 } else { estimate(input) * 0.1 },
+        Plan::Aggregate { input, groups, .. } => {
+            if groups.is_empty() {
+                1.0
+            } else {
+                estimate(input) * 0.1
+            }
+        }
         Plan::Join { left, right, .. } => estimate(left).max(estimate(right)),
         Plan::Limit { input, limit, .. } | Plan::Sort { input, limit, .. } => {
             estimate(input).min(limit.map_or(f64::MAX, |l| l as f64))
@@ -648,14 +685,21 @@ pub fn may_match(e: &BExpr, stats: &dyn Fn(usize) -> Option<Stats>) -> bool {
             let prefix: String = p.chars().take_while(|c| *c != '%' && *c != '_').collect();
             let Some(s) = stats(*i) else { return true };
             let below = matches!(&s.max, Some(Value::Str(m)) if m.as_ref() < prefix.as_str());
-            let above = matches!(&s.min, Some(Value::Str(m)) if m.as_ref() > prefix.as_str() && !m.starts_with(&prefix));
+            let above =
+                matches!(&s.min, Some(Value::Str(m)) if m.as_ref() > prefix.as_str() && !m.starts_with(&prefix));
             prefix.is_empty() || !(below || above)
         }
         BExpr::IsNull(x, not) => {
             let BExpr::Col(i, _) = &**x else { return true };
             let Some(s) = stats(*i) else { return true };
             match s.nulls {
-                Some(n) if s.rows > 0 => if *not { n < s.rows } else { n > 0 },
+                Some(n) if s.rows > 0 => {
+                    if *not {
+                        n < s.rows
+                    } else {
+                        n > 0
+                    }
+                }
                 _ => true,
             }
         }

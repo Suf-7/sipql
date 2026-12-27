@@ -50,10 +50,18 @@ impl<'a> Thrift<'a> {
         }
     }
     pub fn as_int(&self) -> i64 {
-        if let Thrift::Int(v) = self { *v } else { 0 }
+        if let Thrift::Int(v) = self {
+            *v
+        } else {
+            0
+        }
     }
     pub fn as_bytes(&self) -> &'a [u8] {
-        if let Thrift::Bytes(v) = self { v } else { &[] }
+        if let Thrift::Bytes(v) = self {
+            v
+        } else {
+            &[]
+        }
     }
     pub fn as_bool(&self) -> bool {
         matches!(self, Thrift::Bool(true))

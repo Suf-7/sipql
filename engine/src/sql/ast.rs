@@ -3,18 +3,40 @@ use std::fmt;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BinOp {
-    Add, Sub, Mul, Div, Mod, Concat,
-    Eq, Ne, Lt, Le, Gt, Ge,
-    And, Or,
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Mod,
+    Concat,
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    And,
+    Or,
 }
 
 impl BinOp {
     pub fn symbol(self) -> &'static str {
         use BinOp::*;
         match self {
-            Add => "+", Sub => "-", Mul => "*", Div => "/", Mod => "%", Concat => "||",
-            Eq => "=", Ne => "<>", Lt => "<", Le => "<=", Gt => ">", Ge => ">=",
-            And => "AND", Or => "OR",
+            Add => "+",
+            Sub => "-",
+            Mul => "*",
+            Div => "/",
+            Mod => "%",
+            Concat => "||",
+            Eq => "=",
+            Ne => "<>",
+            Lt => "<",
+            Le => "<=",
+            Gt => ">",
+            Ge => ">=",
+            And => "AND",
+            Or => "OR",
         }
     }
     pub fn is_comparison(self) -> bool {
@@ -24,7 +46,13 @@ impl BinOp {
     /// The operator that means the same with its operands swapped.
     pub fn flip(self) -> BinOp {
         use BinOp::*;
-        match self { Lt => Gt, Le => Ge, Gt => Lt, Ge => Le, o => o }
+        match self {
+            Lt => Gt,
+            Le => Ge,
+            Gt => Lt,
+            Ge => Le,
+            o => o,
+        }
     }
 }
 

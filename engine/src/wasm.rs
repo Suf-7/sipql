@@ -55,13 +55,22 @@ impl Session {
         let text = |k: &str| m[k].as_str().ok_or(format!("{k} is missing"));
         match text("cmd")? {
             "add_delta" => {
-                let commits: Vec<String> =
-                    m["commits"].as_array().into_iter().flatten().filter_map(|c| c.as_str().map(String::from)).collect();
+                let commits: Vec<String> = m["commits"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|c| c.as_str().map(String::from))
+                    .collect();
                 let history = self.engine.add_delta(text("name")?, text("base")?, &commits)?;
-                let history: Vec<Json> = history.iter().map(|c| json!({
-                    "version": c.version, "operation": c.operation, "added": c.added, "removed": c.removed,
-                    "timestamp": c.timestamp.map(format_timestamp),
-                })).collect();
+                let history: Vec<Json> = history
+                    .iter()
+                    .map(|c| {
+                        json!({
+                            "version": c.version, "operation": c.operation, "added": c.added, "removed": c.removed,
+                            "timestamp": c.timestamp.map(format_timestamp),
+                        })
+                    })
+                    .collect();
                 let table = self.describe(text("name")?)?;
                 Ok(json!({ "status": "done", "history": history, "table": table }))
             }
@@ -91,7 +100,8 @@ impl Session {
                     "plan": plan_json(&plan, &mut 0),
                     "text": plan.explain(),
                 });
-                self.query = Some(Running { q, rows: vec![], total: 0, cap: m["cap"].as_u64().unwrap_or(1000) as usize });
+                self.query =
+                    Some(Running { q, rows: vec![], total: 0, cap: m["cap"].as_u64().unwrap_or(1000) as usize });
                 Ok(reply)
             }
             "step" => self.step(m["budget_ms"].as_f64().unwrap_or(40.0)),
@@ -114,7 +124,9 @@ impl Session {
             "version": t.version,
             "rows": t.files.iter().map(|f| f.rows.unwrap_or(0)).sum::<u64>(),
             "bytes": t.files.iter().map(|f| f.size).sum::<u64>(),
-            "files": t.files.len(),
+            "files": t.files.iter().map(|f| json!({
+                "path": f.path, "size": f.size, "rows": f.rows, "label": f.label(),
+            })).collect::<Vec<_>>(),
             "columns": t.fields.iter().map(|(n, t)| json!({ "name": n, "type": t.name() })).collect::<Vec<_>>(),
         }))
     }
@@ -122,7 +134,9 @@ impl Session {
     fn requests(&mut self) -> Vec<Json> {
         let store = &mut self.engine.store;
         let reqs = store.take_requests();
-        reqs.iter().map(|r| json!({ "file": r.file, "path": store.files[r.file].path, "offset": r.offset, "len": r.len })).collect()
+        reqs.iter()
+            .map(|r| json!({ "file": r.file, "path": store.files[r.file].path, "offset": r.offset, "len": r.len }))
+            .collect()
     }
 
     fn step(&mut self, budget_ms: f64) -> Result<Json> {
@@ -170,29 +184,35 @@ fn plan_json(p: &Plan, id: &mut usize) -> Json {
 }
 
 fn trace_json(q: &Query) -> Json {
-    q.trace.iter().map(|f| json!({
-        "table": f.table,
-        "path": f.path,
-        "size": f.size,
-        "rows": f.rows,
-        "state": f.state,
-        "names": f.groups.first().map(|g| g.names.as_ref().clone()).unwrap_or_default(),
-        "groups": f.groups.iter().map(|g| json!({
-            "rows": g.rows,
-            "state": g.state,
-            "sizes": g.sizes,
-            "reads": g.reads.iter().map(|(c, b, r)| {
-                let mut merged: Vec<(u64, u64)> = vec![];
-                for x in r {
-                    match merged.last_mut() {
-                        Some(l) if l.1 == x.0 => l.1 = x.1,
-                        _ => merged.push(*x),
-                    }
-                }
-                json!([c, b, merged])
-            }).collect::<Vec<_>>(),
-        })).collect::<Vec<_>>(),
-    })).collect()
+    q.trace
+        .iter()
+        .map(|f| {
+            json!({
+                "table": f.table,
+                "path": f.path,
+                "label": f.label,
+                "size": f.size,
+                "rows": f.rows,
+                "state": f.state,
+                "names": f.groups.first().map(|g| g.names.as_ref().clone()).unwrap_or_default(),
+                "groups": f.groups.iter().map(|g| json!({
+                    "rows": g.rows,
+                    "state": g.state,
+                    "sizes": g.sizes,
+                    "reads": g.reads.iter().map(|(c, b, r)| {
+                        let mut merged: Vec<(u64, u64)> = vec![];
+                        for x in r {
+                            match merged.last_mut() {
+                                Some(l) if l.1 == x.0 => l.1 = x.1,
+                                _ => merged.push(*x),
+                            }
+                        }
+                        json!([c, b, merged])
+                    }).collect::<Vec<_>>(),
+                })).collect::<Vec<_>>(),
+            })
+        })
+        .collect()
 }
 
 #[cfg(target_arch = "wasm32")]

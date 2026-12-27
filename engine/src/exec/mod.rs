@@ -52,6 +52,8 @@ pub struct NodeStats {
 pub struct FileTrace {
     pub table: String,
     pub path: String,
+    /// Where the file starts on its first date column, such as `2025-01-01`.
+    pub label: String,
     pub size: u64,
     pub rows: u64,
     pub state: &'static str,

@@ -129,7 +129,13 @@ impl KeyEncoder {
                 Data::I64(v) => out.chunks_exact_mut(w).zip(v).for_each(|(o, x)| o[k] = *x as u64),
                 Data::F64(v) => out.chunks_exact_mut(w).zip(v).for_each(|(o, x)| {
                     // 0.0 and -0.0 are equal, and so are all NaNs.
-                    o[k] = if *x == 0.0 { 0 } else if x.is_nan() { f64::NAN.to_bits() } else { x.to_bits() }
+                    o[k] = if *x == 0.0 {
+                        0
+                    } else if x.is_nan() {
+                        f64::NAN.to_bits()
+                    } else {
+                        x.to_bits()
+                    }
                 }),
                 Data::Bool(v) => out.chunks_exact_mut(w).zip(v).for_each(|(o, x)| o[k] = *x as u64),
                 Data::Str { codes, dict } => {
@@ -212,7 +218,9 @@ mod tests {
 
     #[test]
     fn same_string_from_two_dictionaries_is_one_key() {
-        let c = |v: &[&str]| Arc::new(Column::from_values(&v.iter().map(|s| Value::Str((*s).into())).collect::<Vec<_>>(), DataType::Str));
+        let c = |v: &[&str]| {
+            Arc::new(Column::from_values(&v.iter().map(|s| Value::Str((*s).into())).collect::<Vec<_>>(), DataType::Str))
+        };
         let mut e = KeyEncoder::new(vec![DataType::Str]);
         let a = e.encode(&[c(&["x", "y"])], 2, true);
         let b = e.encode(&[c(&["y", "z"])], 2, false);

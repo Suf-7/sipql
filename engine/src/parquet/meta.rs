@@ -135,8 +135,7 @@ fn leaf_type(e: &Thrift, name: &str) -> Result<(Physical, Convert, DataType)> {
             return Ok((physical, c, DataType::Timestamp));
         }
     }
-    let unsigned = converted == Some(13)
-        || logical.and_then(|l| l.field(10)).is_some_and(|t| t.bool(2) == Some(false));
+    let unsigned = converted == Some(13) || logical.and_then(|l| l.field(10)).is_some_and(|t| t.bool(2) == Some(false));
     Ok(match physical {
         Physical::Boolean => (physical, Convert::None, DataType::Bool),
         Physical::Int32 if unsigned => (physical, Convert::Unsigned32, DataType::Int),
@@ -164,13 +163,9 @@ pub fn stat_value(b: &[u8], leaf: &Leaf) -> Option<Value> {
         Physical::Float => {
             Some(f32::from_le_bytes(b.try_into().ok()?) as f64).filter(|v| !v.is_nan()).map(Value::Float)
         }
-        Physical::Double => {
-            Some(f64::from_le_bytes(b.try_into().ok()?)).filter(|v| !v.is_nan()).map(Value::Float)
-        }
+        Physical::Double => Some(f64::from_le_bytes(b.try_into().ok()?)).filter(|v| !v.is_nan()).map(Value::Float),
         // A truncated bound may cut a character in half. Then it is not usable as text.
-        Physical::ByteArray if leaf.ty == DataType::Str => {
-            std::str::from_utf8(b).ok().map(|s| Value::Str(s.into()))
-        }
+        Physical::ByteArray if leaf.ty == DataType::Str => std::str::from_utf8(b).ok().map(|s| Value::Str(s.into())),
         _ => None,
     }
 }
@@ -282,14 +277,18 @@ pub fn parse_column_index(buf: &[u8], leaf: &Leaf, pages: &[PageLoc]) -> Result<
     if min.len() != pages.len() || max.len() != pages.len() || empty.len() != pages.len() {
         return Err("Parquet page index does not match its pages".into());
     }
-    Ok(pages.iter().enumerate().map(|(i, p)| {
-        let all_null = empty[i].as_bool();
-        let bound = |l: &[Thrift]| if all_null { None } else { stat_value(l[i].as_bytes(), leaf) };
-        Stats {
-            min: bound(min),
-            max: bound(max),
-            nulls: if all_null { Some(p.rows) } else { nulls.get(i).map(|n| n.as_int() as u64) },
-            rows: p.rows,
-        }
-    }).collect())
+    Ok(pages
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            let all_null = empty[i].as_bool();
+            let bound = |l: &[Thrift]| if all_null { None } else { stat_value(l[i].as_bytes(), leaf) };
+            Stats {
+                min: bound(min),
+                max: bound(max),
+                nulls: if all_null { Some(p.rows) } else { nulls.get(i).map(|n| n.as_int() as u64) },
+                rows: p.rows,
+            }
+        })
+        .collect())
 }

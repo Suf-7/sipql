@@ -115,7 +115,7 @@ fn same(a: &str, b: &str) -> bool {
 fn lookup(schema: &Schema, table: Option<&str>, name: &str) -> Result<Option<usize>> {
     let mut hit = None;
     for (i, f) in schema.iter().enumerate() {
-        let table_ok = table.map_or(true, |t| f.table.as_deref().is_some_and(|x| same(x, t)));
+        let table_ok = table.is_none_or(|t| f.table.as_deref().is_some_and(|x| same(x, t)));
         if table_ok && same(&f.name, name) {
             if hit.is_some() {
                 return Err(format!("Column {name} is ambiguous. Put the table name in front of it"));
@@ -173,7 +173,9 @@ fn coerce(e: BExpr, to: DataType) -> Result<BExpr> {
                 return parse_date(s).map(|d| lit(Value::Date(d))).ok_or(format!("'{s}' is not a valid date"))
             }
             (Value::Str(s), DataType::Timestamp) => {
-                return parse_timestamp(s).map(|d| lit(Value::Timestamp(d))).ok_or(format!("'{s}' is not a valid timestamp"))
+                return parse_timestamp(s)
+                    .map(|d| lit(Value::Timestamp(d)))
+                    .ok_or(format!("'{s}' is not a valid timestamp"))
             }
             _ => {}
         }
@@ -191,8 +193,20 @@ fn common(a: &BExpr, b: &BExpr) -> Option<DataType> {
         (Int, Float) | (Float, Int) => Float,
         (Date, Timestamp) | (Timestamp, Date) => Timestamp,
         // A string next to a date column may include a time of day.
-        (Date, Str) if text(b) => if literal_is_date(b) { Date } else { Timestamp },
-        (Str, Date) if text(a) => if literal_is_date(a) { Date } else { Timestamp },
+        (Date, Str) if text(b) => {
+            if literal_is_date(b) {
+                Date
+            } else {
+                Timestamp
+            }
+        }
+        (Str, Date) if text(a) => {
+            if literal_is_date(a) {
+                Date
+            } else {
+                Timestamp
+            }
+        }
         (Timestamp, Str) if text(b) => Timestamp,
         (Str, Timestamp) if text(a) => Timestamp,
         _ => return None,
@@ -204,9 +218,8 @@ fn literal_is_date(e: &BExpr) -> bool {
 }
 
 fn pair(a: BExpr, b: BExpr, what: &str) -> Result<(BExpr, BExpr, DataType)> {
-    let t = common(&a, &b).ok_or_else(|| {
-        format!("Cannot {what} {} and {}. Add a CAST", a.ty().name(), b.ty().name())
-    })?;
+    let t =
+        common(&a, &b).ok_or_else(|| format!("Cannot {what} {} and {}. Add a CAST", a.ty().name(), b.ty().name()))?;
     Ok((coerce(a, t)?, coerce(b, t)?, t))
 }
 
@@ -261,11 +274,7 @@ impl Binder<'_> {
             let p = self.query(sub)?;
             self.ctes.push((name.clone(), p));
         }
-        let plan = if q.selects.len() == 1 {
-            self.select(&q.selects[0], &q.order)?
-        } else {
-            self.union(q)?
-        };
+        let plan = if q.selects.len() == 1 { self.select(&q.selects[0], &q.order)? } else { self.union(q)? };
         self.ctes.truncate(outer);
         if q.limit.is_some() || q.offset > 0 {
             return Ok(Plan::Limit { input: Box::new(plan), limit: q.limit, offset: q.offset });
@@ -287,8 +296,11 @@ impl Binder<'_> {
         for p in &mut plans {
             let mut schema = p.schema();
             if schema.iter().zip(&types).any(|(f, t)| f.ty != *t) {
-                let exprs = schema.iter().enumerate()
-                    .map(|(i, f)| coerce(BExpr::Col(i, f.ty), types[i])).collect::<Result<_>>()?;
+                let exprs = schema
+                    .iter()
+                    .enumerate()
+                    .map(|(i, f)| coerce(BExpr::Col(i, f.ty), types[i]))
+                    .collect::<Result<_>>()?;
                 schema.iter_mut().zip(&types).for_each(|(f, t)| f.ty = *t);
                 let input = Box::new(std::mem::replace(p, Plan::Union { inputs: vec![] }));
                 *p = Plan::Project { input, exprs, schema };
@@ -299,13 +311,17 @@ impl Binder<'_> {
             return Ok(plan);
         }
         let scope = Scope { schema: plan.schema(), ..Default::default() };
-        let keys = q.order.iter().map(|k| {
-            let expr = match ordinal(&k.expr, n)? {
-                Some(i) => BExpr::Col(i, scope.schema[i].ty),
-                None => scope.bind(&k.expr)?,
-            };
-            Ok(SortKey { expr, desc: k.desc, nulls_first: k.nulls_first })
-        }).collect::<Result<_>>()?;
+        let keys = q
+            .order
+            .iter()
+            .map(|k| {
+                let expr = match ordinal(&k.expr, n)? {
+                    Some(i) => BExpr::Col(i, scope.schema[i].ty),
+                    None => scope.bind(&k.expr)?,
+                };
+                Ok(SortKey { expr, desc: k.desc, nulls_first: k.nulls_first })
+            })
+            .collect::<Result<_>>()?;
         Ok(Plan::Sort { input: Box::new(plan), keys, limit: None })
     }
 
@@ -360,27 +376,37 @@ impl Binder<'_> {
                 for c in conds {
                     match split_equality(c, nl) {
                         Ok(p) => pairs.push(p),
-                        Err(c) if *kind == JoinKind::Left && c.all_cols(&|i| i >= nl) => right_only.push(c.remap(&|i| i - nl)),
+                        Err(c) if *kind == JoinKind::Left && c.all_cols(&|i| i >= nl) => {
+                            right_only.push(c.remap(&|i| i - nl))
+                        }
                         Err(c) if *kind == JoinKind::Left => left_only.push(c),
                         Err(c) => rest.push(c),
                     }
                 }
                 if !left_only.is_empty() {
-                    return Err("A LEFT JOIN condition can only compare the two tables with =, or test the right table".into());
+                    return Err(
+                        "A LEFT JOIN condition can only compare the two tables with =, or test the right table".into(),
+                    );
                 }
                 let right = match BExpr::join_and(right_only) {
                     Some(pred) => Plan::Filter { input: Box::new(right), pred },
                     None => right,
                 };
-                let mut plan = Plan::Join { left: Box::new(left), right: Box::new(right), kind: *kind, on: pairs, runtime: vec![] };
+                let mut plan = Plan::Join {
+                    left: Box::new(left),
+                    right: Box::new(right),
+                    kind: *kind,
+                    on: pairs,
+                    runtime: vec![],
+                };
                 if let Some(pred) = BExpr::join_and(rest) {
                     plan = Plan::Filter { input: Box::new(plan), pred };
                 }
                 if !using.is_empty() {
                     // USING merges the shared columns: hide the right-hand copies.
                     let full = plan.schema();
-                    let keep: Vec<usize> = (0..full.len())
-                        .filter(|&i| i < nl || !using.iter().any(|u| same(u, &full[i].name))).collect();
+                    let keep: Vec<usize> =
+                        (0..full.len()).filter(|&i| i < nl || !using.iter().any(|u| same(u, &full[i].name))).collect();
                     plan = Plan::Project {
                         input: Box::new(plan),
                         exprs: keep.iter().map(|&i| BExpr::Col(i, full[i].ty)).collect(),
@@ -416,12 +442,14 @@ impl Binder<'_> {
                 Item::Star(t) => {
                     let before = items.len();
                     for f in &scope.schema {
-                        if t.as_ref().map_or(true, |t| f.table.as_deref().is_some_and(|x| same(x, t))) {
+                        if t.as_ref().is_none_or(|t| f.table.as_deref().is_some_and(|x| same(x, t))) {
                             items.push((Expr::Col(f.table.clone(), f.name.clone()), f.name.clone()));
                         }
                     }
                     if items.len() == before {
-                        return Err(t.as_ref().map_or("SELECT * needs a FROM".into(), |t| format!("There is no table {t} here")));
+                        return Err(t
+                            .as_ref()
+                            .map_or("SELECT * needs a FROM".into(), |t| format!("There is no table {t} here")));
                     }
                 }
             }
@@ -437,16 +465,19 @@ impl Binder<'_> {
             }
             e.clone()
         };
-        let order: Vec<OrderKey> = order.iter().map(|k| {
-            let expr = match ordinal(&k.expr, items.len())? {
-                Some(i) => items[i].0.clone(),
-                None => match by_alias(&k.expr, true) {
-                    e if e != k.expr => e,
-                    e => replace(&e, &|e| by_alias(e, false)),
-                },
-            };
-            Ok(OrderKey { expr, ..k.clone() })
-        }).collect::<Result<_>>()?;
+        let order: Vec<OrderKey> = order
+            .iter()
+            .map(|k| {
+                let expr = match ordinal(&k.expr, items.len())? {
+                    Some(i) => items[i].0.clone(),
+                    None => match by_alias(&k.expr, true) {
+                        e if e != k.expr => e,
+                        e => replace(&e, &|e| by_alias(e, false)),
+                    },
+                };
+                Ok(OrderKey { expr, ..k.clone() })
+            })
+            .collect::<Result<_>>()?;
         let having = s.having.as_ref().map(|h| replace(h, &|e| by_alias(e, false)));
 
         // Aggregation.
@@ -473,15 +504,22 @@ impl Binder<'_> {
         }
         if !groups.is_empty() || !calls.is_empty() || having.is_some() {
             let bound = calls.iter().map(|c| Ok((c.clone(), scope.aggregate(c)?))).collect::<Result<Vec<_>>>()?;
-            let mut schema: Schema = groups.iter().map(|(e, b)| Field {
-                table: match b {
-                    BExpr::Col(i, _) => scope.schema[*i].table.clone(),
-                    _ => None,
-                },
-                name: e.to_string(),
-                ty: b.ty(),
-            }).collect();
-            schema.extend(bound.iter().map(|(c, a)| Field { table: None, name: Expr::Func(c.clone()).to_string(), ty: a.ty }));
+            let mut schema: Schema = groups
+                .iter()
+                .map(|(e, b)| Field {
+                    table: match b {
+                        BExpr::Col(i, _) => scope.schema[*i].table.clone(),
+                        _ => None,
+                    },
+                    name: e.to_string(),
+                    ty: b.ty(),
+                })
+                .collect();
+            schema.extend(bound.iter().map(|(c, a)| Field {
+                table: None,
+                name: Expr::Func(c.clone()).to_string(),
+                ty: a.ty,
+            }));
             let groups: Vec<BExpr> = groups.into_iter().map(|g| g.1).collect();
             plan = Plan::Aggregate {
                 input: Box::new(plan),
@@ -514,14 +552,20 @@ impl Binder<'_> {
         }
 
         let mut exprs = items.iter().map(|(e, _)| scope.bind(e)).collect::<Result<Vec<_>>>()?;
-        let mut schema: Schema = items.iter().zip(&exprs).map(|((e, name), b)| Field {
-            table: match (e, b) {
-                (Expr::Col(..), BExpr::Col(i, _)) if scope.agg.is_none() => scope.schema.get(*i).and_then(|f| f.table.clone()),
-                _ => None,
-            },
-            name: name.clone(),
-            ty: b.ty(),
-        }).collect();
+        let mut schema: Schema = items
+            .iter()
+            .zip(&exprs)
+            .map(|((e, name), b)| Field {
+                table: match (e, b) {
+                    (Expr::Col(..), BExpr::Col(i, _)) if scope.agg.is_none() => {
+                        scope.schema.get(*i).and_then(|f| f.table.clone())
+                    }
+                    _ => None,
+                },
+                name: name.clone(),
+                ty: b.ty(),
+            })
+            .collect();
         let visible = exprs.len();
 
         // Sort keys that are not in the output are carried along and dropped after the sort.
@@ -591,10 +635,9 @@ fn replace(e: &Expr, f: &dyn Fn(&Expr) -> Expr) -> Expr {
         Expr::IsNull(a, n) => Expr::IsNull(r(a), *n),
         Expr::InList(a, l, n) => Expr::InList(r(a), l.iter().map(|x| replace(x, f)).collect(), *n),
         Expr::Like(a, b, n) => Expr::Like(r(a), r(b), *n),
-        Expr::Case(w, o) => Expr::Case(
-            w.iter().map(|(a, b)| (replace(a, f), replace(b, f))).collect(),
-            o.as_ref().map(|o| r(o)),
-        ),
+        Expr::Case(w, o) => {
+            Expr::Case(w.iter().map(|(a, b)| (replace(a, f), replace(b, f))).collect(), o.as_ref().map(|o| r(o)))
+        }
         Expr::Cast(a, t) => Expr::Cast(r(a), *t),
         Expr::Func(c) => Expr::Func(Func {
             args: c.args.iter().map(|x| replace(x, f)).collect(),
@@ -636,7 +679,8 @@ impl Scope {
                 *q = match args.pop() {
                     Some(BExpr::Lit(v, _)) if args.len() == 1 => v.as_f64().filter(|q| (0.0..=1.0).contains(q)),
                     _ => None,
-                }.ok_or("quantile_cont needs a column and a number from 0 to 1")?;
+                }
+                .ok_or("quantile_cont needs a column and a number from 0 to 1")?;
             }
         }
         if c.star || (f == AggFn::Count && args.is_empty()) {
@@ -679,9 +723,11 @@ impl Scope {
         }
         let mut args = c.args.iter().map(|a| self.bind(a)).collect::<Result<Vec<_>>>()?;
         let partition = over.partition.iter().map(|e| self.bind(e)).collect::<Result<_>>()?;
-        let order = over.order.iter().map(|k| {
-            Ok(SortKey { expr: self.bind(&k.expr)?, desc: k.desc, nulls_first: k.nulls_first })
-        }).collect::<Result<_>>()?;
+        let order = over
+            .order
+            .iter()
+            .map(|k| Ok(SortKey { expr: self.bind(&k.expr)?, desc: k.desc, nulls_first: k.nulls_first }))
+            .collect::<Result<_>>()?;
         let (f, arg, ty) = match c.name.as_str() {
             "row_number" => (WinFn::RowNumber, None, DataType::Int),
             "rank" => (WinFn::Rank, None, DataType::Int),
@@ -700,7 +746,8 @@ impl Scope {
                 (WinFn::Lag(if n == "lag" { by } else { -by }), Some(a), t)
             }
             n => {
-                let f = agg_fn(n).filter(|f| !matches!(f, AggFn::Quantile(_) | AggFn::Stddev))
+                let f = agg_fn(n)
+                    .filter(|f| !matches!(f, AggFn::Quantile(_) | AggFn::Stddev))
                     .ok_or(format!("{n} is not a window function here"))?;
                 let arg = if c.star { None } else { args.pop() };
                 if arg.is_none() && f != AggFn::Count {
@@ -725,7 +772,10 @@ impl Scope {
     fn bind(&self, e: &Expr) -> Result<BExpr> {
         if let Expr::Func(c) = e {
             if c.over.is_some() {
-                let i = self.windows.iter().position(|w| w.0 == *c)
+                let i = self
+                    .windows
+                    .iter()
+                    .position(|w| w.0 == *c)
                     .ok_or("Window functions are only allowed in SELECT and ORDER BY")?;
                 return Ok(BExpr::Col(self.window_base + i, self.windows[i].1));
             }
@@ -749,7 +799,8 @@ impl Scope {
         let b = |e: &Expr| self.bind(e);
         match e {
             Expr::Col(t, n) => {
-                let i = lookup(&self.schema, t.as_deref(), n)?.ok_or_else(|| missing_column(&self.schema, t.as_deref(), n))?;
+                let i = lookup(&self.schema, t.as_deref(), n)?
+                    .ok_or_else(|| missing_column(&self.schema, t.as_deref(), n))?;
                 Ok(BExpr::Col(i, self.schema[i].ty))
             }
             Expr::Lit(v) => Ok(lit(v.clone())),
@@ -767,8 +818,20 @@ impl Scope {
                 let x = b(x)?;
                 let ok = |from: DataType, to: DataType| {
                     use DataType::*;
-                    from == to || from == Null || from == Str || to == Str
-                        || matches!((from, to), (Int, Float) | (Float, Int) | (Bool, Int) | (Int, Bool) | (Bool, Float) | (Date, Timestamp) | (Timestamp, Date))
+                    from == to
+                        || from == Null
+                        || from == Str
+                        || to == Str
+                        || matches!(
+                            (from, to),
+                            (Int, Float)
+                                | (Float, Int)
+                                | (Bool, Int)
+                                | (Int, Bool)
+                                | (Bool, Float)
+                                | (Date, Timestamp)
+                                | (Timestamp, Date)
+                        )
                 };
                 if !ok(x.ty(), *t) {
                     return Err(format!("Cannot cast {} to {}", x.ty().name(), t.name()));
@@ -787,9 +850,11 @@ impl Scope {
                     Some(v) => Ok(BExpr::InList(Box::new(x), v, *n)),
                     // Not constant: same meaning as a chain of ORs.
                     None => {
-                        let any = all.into_iter()
+                        let any = all
+                            .into_iter()
                             .map(|v| BExpr::Binary(BinOp::Eq, Box::new(x.clone()), Box::new(v), DataType::Bool))
-                            .reduce(|a, b| BExpr::Binary(BinOp::Or, Box::new(a), Box::new(b), DataType::Bool)).unwrap();
+                            .reduce(|a, b| BExpr::Binary(BinOp::Or, Box::new(a), Box::new(b), DataType::Bool))
+                            .unwrap();
                         Ok(if *n { BExpr::Not(Box::new(any)) } else { any })
                     }
                 }
@@ -800,7 +865,9 @@ impl Scope {
                     return Err(format!("LIKE needs text, but got {}", x.ty().name()));
                 }
                 match b(p)? {
-                    BExpr::Lit(Value::Str(p), _) => Ok(BExpr::Like(Box::new(coerce(x, DataType::Str)?), p.to_string(), *n)),
+                    BExpr::Lit(Value::Str(p), _) => {
+                        Ok(BExpr::Like(Box::new(coerce(x, DataType::Str)?), p.to_string(), *n))
+                    }
                     _ => Err("The LIKE pattern must be a string".into()),
                 }
             }
@@ -873,20 +940,25 @@ impl Scope {
         let mut a = c.args.iter().map(|x| self.bind(x)).collect::<Result<Vec<_>>>()?;
         let n = &c.name;
         let count = |lo: usize, hi: usize| {
-            if (lo..=hi).contains(&a.len()) { Ok(()) } else if lo == hi {
+            if (lo..=hi).contains(&a.len()) {
+                Ok(())
+            } else if lo == hi {
                 Err(format!("{n} takes {lo} argument{}", if lo == 1 { "" } else { "s" }))
             } else {
                 Err(format!("{n} takes {lo} to {hi} arguments"))
             }
         };
         let cast = |a: Vec<BExpr>, t: &[DataType]| -> Result<Vec<BExpr>> {
-            a.into_iter().zip(t).map(|(x, t)| {
-                if x.ty() == *t || x.ty() == Null || (*t == Float && x.ty() == Int) {
-                    coerce(x, *t)
-                } else {
-                    Err(format!("{n} needs {}, but got {}", t.name(), x.ty().name()))
-                }
-            }).collect()
+            a.into_iter()
+                .zip(t)
+                .map(|(x, t)| {
+                    if x.ty() == *t || x.ty() == Null || (*t == Float && x.ty() == Int) {
+                        coerce(x, *t)
+                    } else {
+                        Err(format!("{n} needs {}, but got {}", t.name(), x.ty().name()))
+                    }
+                })
+                .collect()
         };
         let part_arg = |e: &BExpr| match e {
             BExpr::Lit(Value::Str(s), _) => part(s),
@@ -903,12 +975,21 @@ impl Scope {
             "abs" | "round" | "floor" | "ceil" | "ceiling" => {
                 count(1, if n == "round" { 2 } else { 1 })?;
                 let t = if a[0].ty() == Int { Int } else { Float };
-                let f = match n.as_str() { "abs" => Fun::Abs, "round" => Fun::Round, "floor" => Fun::Floor, _ => Fun::Ceil };
+                let f = match n.as_str() {
+                    "abs" => Fun::Abs,
+                    "round" => Fun::Round,
+                    "floor" => Fun::Floor,
+                    _ => Fun::Ceil,
+                };
                 fun(f, cast(a, &[t, Int])?, t)
             }
             "sqrt" | "ln" | "exp" => {
                 count(1, 1)?;
-                let f = match n.as_str() { "sqrt" => Fun::Sqrt, "ln" => Fun::Ln, _ => Fun::Exp };
+                let f = match n.as_str() {
+                    "sqrt" => Fun::Sqrt,
+                    "ln" => Fun::Ln,
+                    _ => Fun::Exp,
+                };
                 fun(f, cast(a, &[Float])?, Float)
             }
             "power" | "pow" => {
@@ -918,7 +999,15 @@ impl Scope {
             "coalesce" | "greatest" | "least" => {
                 count(1, 100)?;
                 let (a, t) = unify(a, n)?;
-                fun(match n.as_str() { "coalesce" => Fun::Coalesce, "greatest" => Fun::Greatest, _ => Fun::Least }, a, t)
+                fun(
+                    match n.as_str() {
+                        "coalesce" => Fun::Coalesce,
+                        "greatest" => Fun::Greatest,
+                        _ => Fun::Least,
+                    },
+                    a,
+                    t,
+                )
             }
             "ifnull" => {
                 count(2, 2)?;
@@ -942,7 +1031,15 @@ impl Scope {
             }
             "lower" | "upper" | "trim" => {
                 count(1, 1)?;
-                fun(match n.as_str() { "lower" => Fun::Lower, "upper" => Fun::Upper, _ => Fun::Trim }, cast(a, &[Str])?, Str)
+                fun(
+                    match n.as_str() {
+                        "lower" => Fun::Lower,
+                        "upper" => Fun::Upper,
+                        _ => Fun::Trim,
+                    },
+                    cast(a, &[Str])?,
+                    Str,
+                )
             }
             "length" | "len" => {
                 count(1, 1)?;
