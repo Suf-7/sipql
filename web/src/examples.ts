@@ -6,7 +6,7 @@ export interface Example {
 
 export const EXAMPLES: Example[] = [
   {
-    title: "The first minutes of congestion pricing",
+    title: "The first seconds of congestion pricing",
     note: "A few seconds of one night, out of 18 months. The log rules out 17 files, and the page index does the rest.",
     sql: `-- New York started charging for driving into Manhattan
 -- at midnight on 5 January 2025. The first taxi trips after that:

@@ -74,7 +74,7 @@ function showProgress(p: Progress, done: boolean) {
   const whole = scanned.reduce((n, t) => n + t.files.reduce((m, f) => m + f.size, 0), 0);
   $("read").textContent = bytes(p.bytesRead);
   $("of").textContent = whole ? `read of ${bytes(whole)}, ${percent(p.bytesRead, whole)}` : "read";
-  const network = p.requests ? `${count(p.requests)} requests` : done && p.bytesRead ? "all from this tab's cache" : "no requests";
+  const network = p.requests ? `${bytes(p.downloaded)} downloaded in ${count(p.requests)} request${p.requests === 1 ? "" : "s"}` : done && p.bytesRead ? "all from this tab's cache" : "no requests";
   $("timing").textContent = `${ms(p.ms)}, ${network}`;
   if (scanned.length) map.show(scanned);
 }

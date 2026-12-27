@@ -28,8 +28,8 @@
         <h1>Query 65 million rows from this tab.<br />Download almost none of them.</h1>
         <p>
           SipQL is a SQL engine for Delta Lake and Parquet, written from scratch in Rust. There is no server: it runs in
-          your browser and fetches byte ranges from plain files. The map shows every byte of the table, and lights up the
-          ones your query needed.
+          your browser and fetches byte ranges from plain files. The map shows every file of the table and lights up the
+          parts your query used.
         </p>
       </section>
 
@@ -69,7 +69,7 @@
           <div id="map"></div>
           <div class="legend">
             <span><i class="on"></i>read</span><span><i class="off"></i>not read</span>
-            <span class="area">Each block is a file, each stripe a column. The lit part of a block is the part of its bytes that was read.</span>
+            <span class="area">Each block is a file, each stripe a column. The lit part of a block is the part of its bytes that was read. Downloads can be larger, because ranges that lie close together are fetched as one.</span>
           </div>
           <table id="log" hidden>
             <caption>Your runs</caption>
