@@ -71,7 +71,7 @@ def close(a, b):
 def sort_key(row):
     # Exact values first, so that rounding noise in floats cannot change the order.
     exact = [str(v) for v in row if not isinstance(v, float)]
-    return exact, [round(v, 5) if isinstance(v, float) else 0.0 for v in row]
+    return exact, [float(f"{v:.9g}") if isinstance(v, float) else 0.0 for v in row]
 
 
 def difference(ours, theirs, ordered=False):
