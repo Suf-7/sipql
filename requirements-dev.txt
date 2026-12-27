@@ -1,0 +1,4 @@
+duckdb>=2.0
+deltalake>=1.7
+pyarrow>=27
+pytest>=8
