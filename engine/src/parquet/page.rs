@@ -223,7 +223,14 @@ impl ColumnReader<'_> {
             3 if self.leaf.physical == Physical::Boolean => {
                 Ok(Raw::Bool(enc::rle(buf.get(4..).ok_or(SHORT)?, 1, n)?.into_iter().map(|b| b != 0).collect()))
             }
-            5 => self.ints(enc::delta_binary(buf)?.0),
+            5 => {
+                let mut v = enc::delta_binary(buf)?.0;
+                if self.leaf.physical == Physical::Int32 {
+                    // Deltas between 32 bit values wrap around at 32 bits.
+                    v.iter_mut().for_each(|x| *x = *x as i32 as i64);
+                }
+                self.ints(v)
+            }
             6 => self.byte_arrays(enc::delta_length(buf)?.0.iter().map(|v| &v[..])),
             7 => self.byte_arrays(enc::delta_bytes(buf)?.iter().map(|v| &v[..])),
             9 => {

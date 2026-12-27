@@ -573,13 +573,16 @@ fn extract(t: i64, p: Part) -> i64 {
 
 /// How many boundaries of `p` lie between two times.
 fn diff(a: i64, b: i64, p: Part) -> i64 {
+    if p == Part::Week {
+        // Weeks are the exception: whole weeks elapsed, as in DuckDB.
+        return (b.div_euclid(DAY_US) - a.div_euclid(DAY_US)) / 7;
+    }
     let index = |t: i64| {
         let (y, m, _) = civil_from_days(t.div_euclid(DAY_US));
         match p {
             Part::Year => y,
             Part::Quarter => y * 4 + (m as i64 - 1) / 3,
             Part::Month => y * 12 + m as i64,
-            Part::Week => (t.div_euclid(DAY_US) + 3).div_euclid(7),
             _ => t.div_euclid(UNITS.iter().find(|u| u.0 == p).map_or(DAY_US, |u| u.1)),
         }
     };
@@ -597,6 +600,16 @@ pub fn shift(t: i64, by: i64, p: Part) -> i64 {
     let total = y * 12 + m as i64 - 1 + months;
     let (y, m) = (total.div_euclid(12), total.rem_euclid(12) as u32 + 1);
     days_from_civil(y, m, d.min(days_in_month(y, m))) * DAY_US + t.rem_euclid(DAY_US)
+}
+
+/// Round v * p to a whole number, judging ties by the exact product. 10.95 is stored as
+/// 10.9499..., but times 10 it becomes exactly 109.5, which would wrongly round up.
+fn round_scaled(v: f64, p: f64) -> f64 {
+    let t = v * p;
+    if t.fract().abs() == 0.5 && v.mul_add(p, -t) * t < 0.0 {
+        return t.trunc();
+    }
+    t.round()
 }
 
 const DAYS: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -657,7 +670,7 @@ fn function(f: Fun, args: Vec<Datum>, ty: DataType, n: usize) -> Result<Datum> {
             }
             let v = zip(floats(x), ints(&args[1]), n, |v, d| {
                 let p = digits(d);
-                let r = (v * p).round() / p;
+                let r = round_scaled(v, p) / p;
                 if r.is_finite() { r } else { v }
             });
             Ok(col(Float, Data::F64(v), valid))
@@ -775,6 +788,13 @@ mod tests {
         assert!(m("abc", "a_c") && !m("abbc", "a_c"));
         assert!(m("", "%") && !m("", "_"));
         assert!(m("aXbXc", "a%X%c") && !m("aaaaaaaaaaaaaaaaaaaaab", "%a%a%a%a%c"));
+    }
+
+    #[test]
+    fn rounding_uses_the_exact_value() {
+        let r = |v: f64, p: f64| round_scaled(v, p) / p;
+        assert_eq!((r(10.95, 10.0), r(1.005, 100.0), r(-1.45, 10.0)), (10.9, 1.0, -1.4));
+        assert_eq!((r(0.25, 10.0), r(-0.25, 10.0), r(2.5, 1.0)), (0.3, -0.3, 3.0));
     }
 
     #[test]
