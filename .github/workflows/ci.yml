@@ -39,6 +39,7 @@ jobs:
           name: sipql
           path: target/release
       - run: chmod +x target/release/sipql
+      - run: python tests/harness.py
       - run: python -m pytest -q tests
 
   fuzz:

@@ -60,18 +60,40 @@ def norm(v):
     return v
 
 
+def number(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
 def close(a, b):
     if a == b:
         return True
-    if isinstance(a, (int, float)) and isinstance(b, (int, float)) and not isinstance(a, bool) and not isinstance(b, bool):
-        return math.isclose(a, b, rel_tol=1e-9, abs_tol=1e-6)
-    return False
+    return number(a) and number(b) and math.isclose(a, b, rel_tol=1e-11, abs_tol=1e-6)
 
 
-def sort_key(row):
-    # Exact values first, so that rounding noise in floats cannot change the order.
-    exact = [str(v) for v in row if not isinstance(v, float)]
-    return exact, [float(f"{v:.9g}") if isinstance(v, float) else 0.0 for v in row]
+def same(x, y):
+    return len(x) == len(y) and all(close(p, q) for p, q in zip(x, y))
+
+
+def unmatched(ours, theirs):
+    """Pair every row with a different row of the other side. Returns the first without a partner.
+
+    Sorting both sides and comparing line by line is not enough: rounding noise in one number
+    can change the order, and rounding before sorting makes ties between rows that differ.
+    """
+    groups = {}
+    for row in theirs:
+        groups.setdefault(tuple(None if number(v) else str(v) for v in row), []).append(row)
+    numbers = lambda row: [v for v in row if number(v)]  # noqa: E731
+    for rows in groups.values():
+        rows.sort(key=numbers, reverse=True)
+    for row in sorted(ours, key=numbers):
+        rows = groups.get(tuple(None if number(v) else str(v) for v in row), [])
+        # The partner is nearly always the last one left.
+        at = next((i for i in range(len(rows) - 1, -1, -1) if same(row, rows[i])), None)
+        if at is None:
+            return row, rows[-1] if rows else "no such row"
+        del rows[at]
+    return None
 
 
 def difference(ours, theirs, ordered=False):
@@ -80,10 +102,17 @@ def difference(ours, theirs, ordered=False):
     b = [[norm(v) for v in r] for r in theirs]
     if len(a) != len(b):
         return f"{len(a)} rows, expected {len(b)}"
-    if not ordered:
-        a.sort(key=sort_key)
-        b.sort(key=sort_key)
-    for i, (x, y) in enumerate(zip(a, b)):
-        if len(x) != len(y) or not all(close(p, q) for p, q in zip(x, y)):
-            return f"row {i}: {x}, expected {y}"
-    return None
+    if ordered:
+        bad = next(((x, y) for x, y in zip(a, b) if not same(x, y)), None)
+    else:
+        bad = unmatched(a, b)
+    return f"{bad[0]}, expected {bad[1]}" if bad else None
+
+
+if __name__ == "__main__":
+    # The comparison is what every other test rests on, so check that it can fail.
+    assert difference([[1e9 + 2], [1e9 + 5]], [[1e9 + 5], [1e9 + 2]]) is None
+    assert difference([[1e9 + 2]], [[1e9 + 3]])
+    assert difference([[1.0], [1.0]], [[1.0], [2.0]])
+    assert difference([[0.1 + 0.2, "a"], [0.3, "b"]], [[0.3, "b"], [0.3, "a"]]) is None
+    assert difference([[None]], [[0]])
